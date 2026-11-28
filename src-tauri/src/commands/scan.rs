@@ -194,6 +194,41 @@ pub async fn scan_card(
                     }
                 }
             }
+            // Hitag2 / Paxton probe (LF) with decoded credential merge
+            if card_type == CardType::Hitag {
+                if let Ok(out) = connection::run_command(&app, &port, "lf hitag read --ht2 -k BDF5E846").await {
+                    if let Some((ct, d)) = output_parser::parse_hitag_paxton_output(&out, "BDF5E846") {
+                        if ct != CardType::Hitag2 {
+                            card_type = CardType::PaxtonNet2;
+                            card_data.subtype = Some("PaxtonNet2".to_string());
+                            card_data.raw = d.raw;
+                            card_data.uid = d.uid;
+                            for (k, v) in d.decoded {
+                                card_data.decoded.insert(k, v);
+                            }
+                        }
+                    }
+                }
+                if card_type == CardType::Hitag {
+                    if let Ok(out) = connection::run_command(&app, &port, "lf hitag read --ht2 -k 4D494B52").await {
+                        if let Some((ct, d)) = output_parser::parse_hitag_paxton_output(&out, "4D494B52") {
+                            if ct != CardType::Hitag2 {
+                                card_type = CardType::PaxtonSwitch2;
+                                card_data.subtype = Some("PaxtonSwitch2".to_string());
+                                card_data.raw = d.raw;
+                                card_data.uid = d.uid;
+                                for (k, v) in d.decoded {
+                                    card_data.decoded.insert(k, v);
+                                }
+                            }
+                        }
+                    }
+                }
+                if card_type == CardType::Hitag {
+                    card_type = CardType::Hitag2;
+                    card_data.subtype = Some("Hitag2".to_string());
+                }
+            }
             // HF enrichment
             if card_type.frequency() == Frequency::HF {
                 enrich_hf_data(&app, &port, &card_type, &mut card_data).await;
@@ -234,33 +269,6 @@ pub async fn scan_card(
                     }
                     card_data.can_write = false;
                     card_data.non_cloneable_reason = Some("DESFire write/clone not supported (AES/DES secured)".to_string());
-                }
-                // Hitag2 / Paxton probe
-                if card_type == CardType::Hitag {
-                    // two-pass
-                    if let Ok(out) = connection::run_command(&app, &port, "lf hitag read --ht2 -k BDF5E846").await {
-                        if let Some((ct, _d)) = output_parser::parse_hitag_paxton_output(&out, "BDF5E846") {
-                            if ct != CardType::Hitag2 {
-                                card_type = CardType::PaxtonNet2;
-                                card_data.subtype = Some("PaxtonNet2".to_string());
-                            }
-                        }
-                    }
-                    if card_type == CardType::Hitag {
-                        if let Ok(out) = connection::run_command(&app, &port, "lf hitag read --ht2 -k 4D494B52").await {
-                            if let Some((ct, _d)) = output_parser::parse_hitag_paxton_output(&out, "4D494B52") {
-                                if ct != CardType::Hitag2 {
-                                    card_type = CardType::PaxtonSwitch2;
-                                    card_data.subtype = Some("PaxtonSwitch2".to_string());
-                                }
-                            }
-                        }
-                    }
-                    // generic Hitag2
-                    if card_type == CardType::Hitag {
-                        card_type = CardType::Hitag2;
-                        card_data.subtype = Some("Hitag2".to_string());
-                    }
                 }
                 // UL/NTAG auto-dump if unprotected
                 if card_type == CardType::MifareUltralight || card_type == CardType::NTAG {
