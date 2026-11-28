@@ -106,6 +106,7 @@ pub fn run() {
             commands::device::detect_device,
             commands::blank::detect_blank,
                commands::scan::scan_card,
+               commands::scan::scan_for_type,
                commands::scan::cancel_scan,
                commands::scan::start_emulation,
                commands::scan::stop_emulation,

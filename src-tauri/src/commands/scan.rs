@@ -25,6 +25,7 @@ pub async fn scan_card(
     app: AppHandle,
     machine: State<'_, Mutex<WizardMachine>>,
     hf_state: State<'_, HfOperationState>,
+    quick_scan: Option<bool>,
 ) -> Result<WizardState, AppError> {
     // Get the port from current state, then transition to ScanningCard
     let port = {
@@ -52,11 +53,17 @@ pub async fn scan_card(
 
     let mut found: Option<(CardType, crate::cards::types::CardData)> = None;
 
+    let is_quick = quick_scan.unwrap_or(false);
+
     // Step 1: hf 14a info (4s)
-    app.emit("scan-progress", ScanProgressPayload { step: 1, total_steps: 6, step_name: "hf 14a info".into(), percentage: 23 }).ok();
-    if !aborted() {
+    if !is_quick && !aborted() {
+        app.emit("scan-progress", ScanProgressPayload { step: 1, total_steps: 6, step_name: "hf 14a info".into(), percentage: 23 }).ok();
         match connection::run_command_streaming(&app, &port, "hf 14a info", 4, &hf_state, |_| {}).await {
             Ok(out) => {
+                let lower = out.to_lowercase();
+                if lower.contains("collision") || lower.contains("multiple tags") {
+                    return Err(AppError::CommandFailed("Multiple tags detected on reader. Please present only one tag.".to_string()));
+                }
                 if let Some(r) = output_parser::parse_hf14a_info_output(&out) {
                     found = Some(r);
                 }
@@ -95,7 +102,7 @@ pub async fn scan_card(
     }
 
     // Step 4: lf t55xx detect (4s)
-    if found.is_none() && !aborted() {
+    if !is_quick && found.is_none() && !aborted() {
         app.emit("scan-progress", ScanProgressPayload { step: 4, total_steps: 6, step_name: "lf t55xx detect".into(), percentage: 67 }).ok();
         match connection::run_command_streaming(&app, &port, "lf t55xx detect", 4, &hf_state, |_| {}).await {
             Ok(out) => {
@@ -118,7 +125,7 @@ pub async fn scan_card(
     }
 
     // Step 5: lf em 4x05 info (4s)
-    if found.is_none() && !aborted() {
+    if !is_quick && found.is_none() && !aborted() {
         app.emit("scan-progress", ScanProgressPayload { step: 5, total_steps: 6, step_name: "lf em 4x05 info".into(), percentage: 83 }).ok();
         match connection::run_command_streaming(&app, &port, "lf em 4x05 info", 4, &hf_state, |_| {}).await {
             Ok(out) => {
@@ -139,7 +146,7 @@ pub async fn scan_card(
     }
 
     // Step 6: hf felica reader (5s)
-    if found.is_none() && !aborted() {
+    if !is_quick && found.is_none() && !aborted() {
         app.emit("scan-progress", ScanProgressPayload { step: 6, total_steps: 6, step_name: "hf felica reader".into(), percentage: 90 }).ok();
         match connection::run_command_streaming(&app, &port, "hf felica reader", 5, &hf_state, |_| {}).await {
             Ok(out) => {
@@ -686,3 +693,48 @@ pub async fn read_iclass_card(
 }
 
 
+
+
+#[tauri::command]
+pub async fn scan_for_type(
+    app: AppHandle,
+    port: String,
+    card_type: CardType,
+    hf_state: State<'_, HfOperationState>,
+) -> Result<crate::cards::types::CardData, AppError> {
+    let dumps_dir = get_dumps_dir();
+    let _ = std::fs::create_dir_all(&dumps_dir);
+    hf_state.abort.store(false, std::sync::atomic::Ordering::SeqCst);
+
+    let caps = get_capabilities(&card_type);
+    let cmd = if caps.read_commands.is_empty() {
+        match card_type.frequency() {
+            crate::cards::types::Frequency::LF => "lf search".to_string(),
+            crate::cards::types::Frequency::HF => "hf search".to_string(),
+        }
+    } else {
+        caps.read_commands[0].clone()
+    };
+
+    let output = connection::run_command_streaming(&app, &port, &cmd, 15, &hf_state, |_| {}).await?;
+
+    let mut card_data = match card_type.frequency() {
+        crate::cards::types::Frequency::LF => {
+            output_parser::parse_lf_search(&output).map(|(_, d)| d)
+        }
+        crate::cards::types::Frequency::HF => {
+            output_parser::parse_hf_search(&output).map(|(_, d)| d)
+        }
+    }
+    .ok_or_else(|| AppError::CommandFailed("Card not found".to_string()))?;
+
+    card_data.can_read = caps.can_read;
+    card_data.can_write = caps.can_write;
+    card_data.can_emulate = caps.can_emulate;
+    card_data.recommended_blank = Some(caps.recommended_blank);
+    if card_data.non_cloneable_reason.is_none() {
+        card_data.non_cloneable_reason = caps.write_reason.clone();
+    }
+    let _ = dumps_dir;
+    Ok(card_data)
+}

@@ -189,6 +189,9 @@ export type WizardEvent =
   | { type: 'START_HF_PROCESS' }
   | { type: 'HF_PROGRESS'; phase: string; keysFound: number; keysTotal: number; elapsed: number }
   | { type: 'HF_COMPLETE'; dumpInfo: string }
+  | { type: 'VIEW_CARD_DETAILS'; dumpFile?: string }
+  | { type: 'START_EMULATION' }
+  | { type: 'STOP_EMULATION' }
   | { type: 'CANCEL_HF' };
 
 // -- Machine definition --
@@ -593,6 +596,9 @@ export const wizardMachine = setup({
         EMULATE: {
           target: 'emulating',
         },
+        START_EMULATION: {
+          target: 'emulating',
+        },
         BACK_TO_SCAN: {
           target: 'deviceConnected',
           actions: assign(() => clearCardFields),
@@ -606,6 +612,10 @@ export const wizardMachine = setup({
       on: {
         STOP_EMULATION: {
           target: 'cardIdentified',
+        },
+        BACK_TO_SCAN: {
+          target: 'deviceConnected',
+          actions: assign(() => clearCardFields),
         },
         DISCONNECT: { target: 'idle', actions: assign(() => initialContext) },
         RESET: { target: 'idle', actions: assign(() => initialContext) },
@@ -693,7 +703,7 @@ export const wizardMachine = setup({
           target: 'cardIdentified',
           actions: assign({
             cardData: ({ context, event }) => context.cardData
-              ? { ...context.cardData, dump_file: event.dumpPath ?? context.cardData.dump_file }
+              ? { ...context.cardData, dump_file: event.dumpFile ?? context.cardData.dump_file }
               : context.cardData,
           }),
         },
@@ -976,4 +986,3 @@ export const wizardMachine = setup({
     },
   },
 });
-
