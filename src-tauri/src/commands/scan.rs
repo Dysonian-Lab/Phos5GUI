@@ -671,7 +671,7 @@ pub async fn read_lf_memory_card(
             let dump_file = format!("{}.bin", uid);
             let path = dumps_dir.join(&dump_file);
             if path.exists() {
-                Ok(dump_file)
+                Ok(path.to_string_lossy().to_string())
             } else {
                 Err(AppError::CommandFailed("T55xx dump file not written".to_string()))
             }
@@ -682,32 +682,61 @@ pub async fn read_lf_memory_card(
             let dump_file = format!("{}.bin", uid);
             let path = dumps_dir.join(&dump_file);
             if path.exists() {
-                Ok(dump_file)
+                Ok(path.to_string_lossy().to_string())
             } else {
                 Err(AppError::CommandFailed("EM4305 dump file not written".to_string()))
             }
         }
-        CardType::Hitag2 | CardType::PaxtonNet2 | CardType::PaxtonSwitch2 => {
-            let key = match card_type {
-                CardType::PaxtonNet2 => "BDF5E846",
-                CardType::PaxtonSwitch2 => "4D494B52",
-                _ => "BDF5E846",
-            };
-            let cmd = format!("lf hitag read --ht2 -k {}", key);
-            let out = connection::run_command(&app, &port, &cmd).await?;
-            let obj = serde_json::json!({
-                "card_type": card_type.display_name(),
-                "uid": uid,
-                "raw_output": out,
-            });
-            let dump_file = format!("{}.json", uid);
-            let path = dumps_dir.join(&dump_file);
-            let _ = std::fs::write(&path, serde_json::to_string_pretty(&obj).unwrap_or_default());
-            if path.exists() {
-                Ok(dump_file)
-            } else {
-                Err(AppError::CommandFailed("Hitag dump file not written".to_string()))
+        CardType::PaxtonNet2 => {
+            let cmd = "lf hitag dump --ht2 -k BDF5E846".to_string();
+            let _ = connection::run_command(&app, &port, &cmd).await?;
+            for ext in ["bin", "json", "eml"] {
+                let p = dumps_dir.join(format!("{}.{}", uid, ext));
+                if p.exists() {
+                    return Ok(p.to_string_lossy().to_string());
+                }
             }
+            let default_bin = dumps_dir.join("dump.bin");
+            if default_bin.exists() {
+                let target = dumps_dir.join(format!("{}.bin", uid));
+                let _ = std::fs::rename(&default_bin, &target);
+                return Ok(target.to_string_lossy().to_string());
+            }
+            Err(AppError::CommandFailed("Paxton Net2 dump file not written to disk".to_string()))
+        }
+        CardType::PaxtonSwitch2 => {
+            let cmd = "lf hitag dump --ht2 -k 4D494B52".to_string();
+            let _ = connection::run_command(&app, &port, &cmd).await?;
+            for ext in ["bin", "json", "eml"] {
+                let p = dumps_dir.join(format!("{}.{}", uid, ext));
+                if p.exists() {
+                    return Ok(p.to_string_lossy().to_string());
+                }
+            }
+            let default_bin = dumps_dir.join("dump.bin");
+            if default_bin.exists() {
+                let target = dumps_dir.join(format!("{}.bin", uid));
+                let _ = std::fs::rename(&default_bin, &target);
+                return Ok(target.to_string_lossy().to_string());
+            }
+            Err(AppError::CommandFailed("Paxton Switch2 dump file not written to disk".to_string()))
+        }
+        CardType::Hitag2 => {
+            let cmd = "lf hitag dump --ht2".to_string();
+            let _ = connection::run_command(&app, &port, &cmd).await?;
+            for ext in ["bin", "json", "eml"] {
+                let p = dumps_dir.join(format!("{}.{}", uid, ext));
+                if p.exists() {
+                    return Ok(p.to_string_lossy().to_string());
+                }
+            }
+            let default_bin = dumps_dir.join("dump.bin");
+            if default_bin.exists() {
+                let target = dumps_dir.join(format!("{}.bin", uid));
+                let _ = std::fs::rename(&default_bin, &target);
+                return Ok(target.to_string_lossy().to_string());
+            }
+            Err(AppError::CommandFailed("Hitag2 dump file not written to disk".to_string()))
         }
         _ => Err(AppError::CommandFailed("Not an LF memory card".to_string())),
     }
