@@ -197,6 +197,16 @@ pub async fn scan_card(
             // HF enrichment
             if card_type.frequency() == Frequency::HF {
                 enrich_hf_data(&app, &port, &card_type, &mut card_data).await;
+                // MIFARE Classic subtype -> card_type resolution
+                if card_type == CardType::MifareClassic1K || card_type == CardType::MifareClassic4K {
+                    if let Some(sub) = card_data.subtype.clone() {
+                        if sub == "Mini (320B)" {
+                            card_type = CardType::MifareClassicMini;
+                        } else if sub == "Plus 2K" {
+                            card_type = CardType::MifareClassicPlus2K;
+                        }
+                    }
+                }
                 // iCLASS subtype
                 if card_type == CardType::IClass {
                     if let Ok(out) = connection::run_command(&app, &port, command_builder::build_hf_iclass_info()).await {
@@ -206,26 +216,51 @@ pub async fn scan_card(
                         // update card_type? keep IClass base
                     }
                 }
+                // DESFire subtype resolution
+                if card_type == CardType::DESFire {
+                    if let Ok(out) = connection::run_command(&app, &port, "hf mfdes info").await {
+                        let lower = out.to_lowercase();
+                        if lower.contains("ev3") {
+                            card_data.subtype = Some("DESFire EV3".to_string());
+                        } else if lower.contains("ev2") {
+                            card_data.subtype = Some("DESFire EV2".to_string());
+                        } else if lower.contains("ev1") {
+                            card_data.subtype = Some("DESFire EV1".to_string());
+                        } else {
+                            card_data.subtype = Some("DESFire".to_string());
+                        }
+                    } else {
+                        card_data.subtype = Some("DESFire".to_string());
+                    }
+                    card_data.can_write = false;
+                    card_data.non_cloneable_reason = Some("DESFire write/clone not supported (AES/DES secured)".to_string());
+                }
                 // Hitag2 / Paxton probe
                 if card_type == CardType::Hitag {
                     // two-pass
                     if let Ok(out) = connection::run_command(&app, &port, "lf hitag read --ht2 -k BDF5E846").await {
-                        if let Some((ct, d)) = output_parser::parse_hitag_paxton_output(&out, "BDF5E846") {
+                        if let Some((ct, _d)) = output_parser::parse_hitag_paxton_output(&out, "BDF5E846") {
                             if ct != CardType::Hitag2 {
-                                // Paxton
-                                return finish_scan(&machine, ct, d);
+                                card_type = CardType::PaxtonNet2;
+                                card_data.subtype = Some("PaxtonNet2".to_string());
                             }
                         }
                     }
-                    if let Ok(out) = connection::run_command(&app, &port, "lf hitag read --ht2 -k 4D494B52").await {
-                        if let Some((ct, d)) = output_parser::parse_hitag_paxton_output(&out, "4D494B52") {
-                            if ct != CardType::Hitag2 {
-                                return finish_scan(&machine, ct, d);
+                    if card_type == CardType::Hitag {
+                        if let Ok(out) = connection::run_command(&app, &port, "lf hitag read --ht2 -k 4D494B52").await {
+                            if let Some((ct, _d)) = output_parser::parse_hitag_paxton_output(&out, "4D494B52") {
+                                if ct != CardType::Hitag2 {
+                                    card_type = CardType::PaxtonSwitch2;
+                                    card_data.subtype = Some("PaxtonSwitch2".to_string());
+                                }
                             }
                         }
                     }
                     // generic Hitag2
-                    card_type = CardType::Hitag2;
+                    if card_type == CardType::Hitag {
+                        card_type = CardType::Hitag2;
+                        card_data.subtype = Some("Hitag2".to_string());
+                    }
                 }
                 // UL/NTAG auto-dump if unprotected
                 if card_type == CardType::MifareUltralight || card_type == CardType::NTAG {
@@ -348,6 +383,22 @@ async fn enrich_hf_data(
 ) {
     match card_type {
         CardType::MifareClassic1K | CardType::MifareClassic4K => {
+            // UID length subtype
+            let uid_len = card_data.uid.chars().count();
+            if uid_len == 14 {
+                card_data.subtype = Some("7-byte UID".to_string());
+            } else if uid_len == 8 {
+                card_data.subtype = Some("4-byte UID".to_string());
+            }
+            // SAK inspection
+            if let Some(sak) = card_data.decoded.get("sak").cloned().or_else(|| card_data.decoded.get("SAK").cloned()) {
+                let sak_lower = sak.to_lowercase();
+                if sak_lower.contains("09") {
+                    card_data.subtype = Some("Mini (320B)".to_string());
+                } else if sak_lower.contains("10") || sak_lower.contains("11") {
+                    card_data.subtype = Some("Plus 2K".to_string());
+                }
+            }
             if !card_data.decoded.contains_key("prng") {
                 if let Ok(info_output) =
                     connection::run_command(app, port, command_builder::build_hf_14a_info()).await
