@@ -1044,9 +1044,9 @@ pub fn parse_hf_search(output: &str) -> Option<(CardType, CardData)> {
         return Some((
             CardType::IClass,
             CardData {
-                uid,
-                raw: String::new(),
-                decoded, ..Default::default() 
+                uid: uid.clone(),
+                raw: uid.clone(),
+                decoded, ..Default::default()
             },
         ));
     }
@@ -1110,8 +1110,8 @@ pub fn parse_hf_search(output: &str) -> Option<(CardType, CardData)> {
             CardType::DESFire,
             CardData {
                 uid: uid.clone(),
-                raw: String::new(),
-                decoded, ..Default::default() 
+                raw: uid.clone(),
+                decoded, ..Default::default()
             },
         ));
     }
@@ -1125,8 +1125,8 @@ pub fn parse_hf_search(output: &str) -> Option<(CardType, CardData)> {
             CardType::NTAG,
             CardData {
                 uid: uid.clone(),
-                raw: String::new(),
-                decoded, ..Default::default() 
+                raw: uid.clone(),
+                decoded, ..Default::default()
             },
         ));
     }
@@ -1144,8 +1144,8 @@ pub fn parse_hf_search(output: &str) -> Option<(CardType, CardData)> {
             CardType::MifareUltralight,
             CardData {
                 uid: uid.clone(),
-                raw: String::new(),
-                decoded, ..Default::default() 
+                raw: uid.clone(),
+                decoded, ..Default::default()
             },
         ));
     }
@@ -1160,8 +1160,8 @@ pub fn parse_hf_search(output: &str) -> Option<(CardType, CardData)> {
                     CardType::MifareClassic1K,
                     CardData {
                         uid: uid.clone(),
-                        raw: String::new(),
-                        decoded, ..Default::default() 
+                        raw: uid.clone(),
+                        decoded, ..Default::default()
                     },
                 ));
             }
@@ -1172,8 +1172,8 @@ pub fn parse_hf_search(output: &str) -> Option<(CardType, CardData)> {
                     CardType::MifareClassic4K,
                     CardData {
                         uid: uid.clone(),
-                        raw: String::new(),
-                        decoded, ..Default::default() 
+                        raw: uid.clone(),
+                        decoded, ..Default::default()
                     },
                 ));
             }
@@ -1187,8 +1187,8 @@ pub fn parse_hf_search(output: &str) -> Option<(CardType, CardData)> {
                             CardType::MifareUltralight,
                             CardData {
                                 uid: uid.clone(),
-                                raw: String::new(),
-                                decoded, ..Default::default() 
+                                raw: uid.clone(),
+                                decoded, ..Default::default()
                             },
                         ));
                     }
@@ -1205,8 +1205,8 @@ pub fn parse_hf_search(output: &str) -> Option<(CardType, CardData)> {
             CardType::MifareClassic4K,
             CardData {
                 uid: uid.clone(),
-                raw: String::new(),
-                decoded, ..Default::default() 
+                raw: uid.clone(),
+                decoded, ..Default::default()
             },
         ));
     }
@@ -1216,8 +1216,8 @@ pub fn parse_hf_search(output: &str) -> Option<(CardType, CardData)> {
             CardType::MifareClassic1K,
             CardData {
                 uid: uid.clone(),
-                raw: String::new(),
-                decoded, ..Default::default() 
+                raw: uid.clone(),
+                decoded, ..Default::default()
             },
         ));
     }

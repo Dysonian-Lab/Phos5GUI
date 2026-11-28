@@ -145,10 +145,10 @@ pub async fn scan_card(
         }
     }
 
-    // Step 6: hf felica reader (5s)
+    // Step 6: hf felica reader (4s)
     if !is_quick && found.is_none() && !aborted() {
         app.emit("scan-progress", ScanProgressPayload { step: 6, total_steps: 6, step_name: "hf felica reader".into(), percentage: 90 }).ok();
-        match connection::run_command_streaming(&app, &port, "hf felica reader", 5, &hf_state, |_| {}).await {
+        match connection::run_command_streaming(&app, &port, "hf felica reader", 4, &hf_state, |_| {}).await {
             Ok(out) => {
                 if let Some(r) = output_parser::parse_felica_reader_output(&out) {
                     found = Some(r);
@@ -246,9 +246,13 @@ pub async fn scan_card(
                 if card_type == CardType::IClass {
                     if let Ok(out) = connection::run_command(&app, &port, command_builder::build_hf_iclass_info()).await {
                         let ct = output_parser::parse_hficlass_info_output(&out);
-                        // store subtype
-                        card_data.subtype = Some(ct.display_name().to_string());
-                        // update card_type? keep IClass base
+                        if ct == CardType::IClassSE {
+                            card_type = CardType::IClassSE;
+                            card_data.card_type = Some(CardType::IClassSE);
+                            card_data.subtype = Some("iCLASS SE".to_string());
+                        } else {
+                            card_data.subtype = Some(ct.display_name().to_string());
+                        }
                     }
                 }
                 // DESFire subtype resolution
@@ -300,15 +304,21 @@ pub async fn scan_card(
                 card_data.non_cloneable_reason = caps.write_reason.clone();
             }
             // Blank chip handling: a T55xx/EM4305 with no decoded credential payload.
-            if (card_type == CardType::T55xx || card_type == CardType::EM4305) && card_data.decoded.is_empty() {
+            let is_blank_t55 = card_type == CardType::T55xx && (
+                card_data.decoded.is_empty() ||
+                card_data.decoded.get("blocks").map_or(false, |b| b.contains("none") || b.contains("blank"))
+            );
+            let is_blank_em = card_type == CardType::EM4305 && card_data.decoded.is_empty();
+
+            if is_blank_t55 || is_blank_em {
                 card_data.can_read = false;
                 card_data.can_write = true;
                 card_data.can_emulate = false;
-                card_data.non_cloneable_reason = Some(if card_type == CardType::T55xx {
-                    "Blank T5577 chip — no credential payload to emulate or read.".to_string()
+                card_data.non_cloneable_reason = if card_type == CardType::T55xx {
+                    Some("Blank T5577 chip — no credential payload to emulate or read.".to_string())
                 } else {
-                    "Blank EM4305 chip — no credential payload to emulate or read.".to_string()
-                });
+                    Some("Blank EM4305 chip — no credential payload to emulate or read.".to_string())
+                };
             }
             finish_scan(&machine, card_type, card_data)
         }
@@ -473,6 +483,11 @@ async fn enrich_hf_data(
                             "ul_type".to_string(),
                             format!("Ultralight {}", ul_variant.as_str()),
                         );
+                    } else if *card_type == CardType::MifareUltralight {
+                        card_data.subtype = Some("Ultralight".to_string());
+                        card_data
+                            .decoded
+                            .insert("ul_type".to_string(), "Standard Ultralight".to_string());
                     }
                 }
             }

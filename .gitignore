@@ -56,3 +56,7 @@ dist-release/
 cargo-test-lib*.txt
 cargo-test-lib*.out
 cargo-check-release.txt
+
+*.txt
+*-plan*.md
+scripts/build-pm5*
