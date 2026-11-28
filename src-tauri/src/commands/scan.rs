@@ -5,6 +5,7 @@ use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_shell::ShellExt;
 
 use crate::cards::types::{CardType, RecoveryAction};
+use crate::cards::capabilities::get_capabilities;
 use crate::pm3::connection::get_dumps_dir;
 use crate::error::AppError;
 use crate::pm3::{command_builder, connection, output_parser};
@@ -238,7 +239,7 @@ pub async fn scan_card(
                     }
                 }
             }
-            let caps = card_type.capabilities();
+            let caps = get_capabilities(&card_type);
             card_data.can_read = caps.can_read;
             card_data.can_write = caps.can_write;
             card_data.can_emulate = caps.can_emulate;

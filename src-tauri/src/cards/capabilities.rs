@@ -257,3 +257,8 @@ impl CardType {
         }
     }
 }
+
+
+pub fn get_capabilities(card_type: &CardType) -> CardCapabilities {
+    card_type.capabilities()
+}
