@@ -98,6 +98,7 @@ export function SavedView() {
       decoded,
       cloneable: card.cloneable,
       recommendedBlank: card.recommendedBlank,
+      dumpFile: card.dumpFile ?? undefined,
     });
   };
 

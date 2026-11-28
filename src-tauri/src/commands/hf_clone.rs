@@ -177,7 +177,7 @@ pub async fn hf_autopwn(
             let mut m = machine
                 .lock()
                 .map_err(|e| AppError::CommandFailed(format!("State lock poisoned: {}", e)))?;
-            m.transition(WizardAction::HfProcessComplete { dump_info })?;
+            m.transition(WizardAction::HfProcessComplete { dump_info, dump_file: dump_file.clone() })?;
             Ok(m.current.clone())
         }
         Err(e) => {
@@ -303,7 +303,12 @@ pub async fn hf_write_clone(
         BlankType::MagicMifareGen4GTU => write_gen4_gtu(&app, &port, &dump_path, &machine).await,
         BlankType::MagicMifareGen4GDM => write_gen4_gdm(&app, &port, &dump_path, &machine).await,
         BlankType::MagicUltralight => write_ultralight(&app, &port, &dump_path, &machine).await,
-        BlankType::IClassBlank => write_iclass(&app, &port, &dump_path, &machine).await,
+        BlankType::IClassBlank => {
+            if card_type == CardType::IClassSE {
+                return Err(AppError::CommandFailed("iCLASS SE/SEOS cards are read-only and cannot be cloned.".to_string()));
+            }
+            write_iclass(&app, &port, &dump_path, &machine).await
+        }
         _ => Err(AppError::CommandFailed(format!(
             "Unsupported HF blank type: {:?}",
             blank_type
@@ -397,7 +402,7 @@ pub async fn hf_dump(
             let mut m = machine
                 .lock()
                 .map_err(|e| AppError::CommandFailed(format!("State lock poisoned: {}", e)))?;
-            m.transition(WizardAction::HfProcessComplete { dump_info })?;
+            m.transition(WizardAction::HfProcessComplete { dump_info, dump_file })?;
             Ok(m.current.clone())
         }
         Err(e) => {
@@ -834,7 +839,7 @@ async fn verify_readback(
 
 /// Compare two binary dump files block by block.
 /// Returns mismatched block indices (empty = all blocks match).
-fn compare_dump_files(original: &str, readback: &str, block_size: usize) -> Vec<u16> {
+pub fn compare_dump_files(original: &str, readback: &str, block_size: usize) -> Vec<u16> {
     let orig_data = match std::fs::read(original) {
         Ok(d) => d,
         Err(_) => return vec![],

@@ -1849,3 +1849,34 @@ mod tests {
         );
     }
 }
+
+// ---- Simulation (emulate) command builders (Phase 5) ----
+
+pub fn build_lf_em410x_sim(id: &str) -> String { format!("lf em 410x sim --id {}", id) }
+pub fn build_lf_hid_sim(raw: &str) -> String { format!("lf hid sim -r {}", raw) }
+pub fn build_lf_indala_sim(raw: &str) -> String { format!("lf indala sim -r {}", raw) }
+pub fn build_lf_awid_sim(raw: &str) -> String { format!("lf awid sim -r {}", raw) }
+pub fn build_lf_io_sim(raw: &str) -> String { format!("lf io sim -r {}", raw) }
+pub fn build_lf_gproxii_sim(raw: &str) -> String { format!("lf gproxii sim --xor 0 -r {}", raw) }
+pub fn build_lf_viking_sim(cn: &str) -> String { format!("lf viking sim --cn {}", cn) }
+pub fn build_lf_pyramid_sim(fc: &str, cn: &str) -> String { format!("lf pyramid sim --fc {} --cn {}", fc, cn) }
+pub fn build_lf_jablotron_sim(cn: &str) -> String { format!("lf jablotron sim --cn {}", cn) }
+pub fn build_lf_keri_sim(id: &str) -> String { format!("lf keri sim --id {}", id) }
+pub fn build_lf_pac_sim(cn: &str) -> String { format!("lf pac sim --cn {}", cn) }
+pub fn build_lf_noralsy_sim(cn: &str, year: &str) -> String { format!("lf noralsy sim --cn {} --year {}", cn, year) }
+pub fn build_lf_nedap_sim(st: &str, cc: &str, id: &str) -> String { format!("lf nedap sim --st {} --cc {} --id {}", st, cc, id) }
+pub fn build_lf_fdxb_sim(country: &str, national: &str) -> String { format!("lf fdx sim c {} n {} s", country, national) }
+pub fn build_lf_hitag_sim() -> String { "lf hitag sim".to_string() }
+pub fn build_lf_securakey_sim(raw: &str) -> String { format!("lf securakey sim -r {}", raw) }
+pub fn build_lf_gallagher_sim(raw: &str) -> String { format!("lf gallagher sim -r {}", raw) }
+pub fn build_lf_paradox_sim(raw: &str) -> String { format!("lf paradox sim -r {}", raw) }
+pub fn build_lf_nexwatch_sim(raw: &str) -> String { format!("lf nexwatch sim -r {}", raw) }
+pub fn build_lf_presco_sim(raw: &str) -> String { format!("lf presco sim -r {}", raw) }
+pub fn build_lf_visa2000_sim(raw: &str) -> String { format!("lf visa2000 sim -r {}", raw) }
+pub fn build_hf_mf_sim() -> String { "hf mf sim".to_string() }
+pub fn build_hf_mfu_sim(uid: &str) -> String { format!("hf mfu sim -u {}", uid) }
+pub fn build_hf_14a_sim(typ: &str, uid: &str) -> String { format!("hf 14a sim -t {} --uid {}", typ, uid) }
+pub fn build_hf_iclass_sim2(dump_path: &str) -> String { format!("hf iclass sim -f {}", dump_path) }
+pub fn build_hf_15_sim() -> String { "hf 15 sim".to_string() }
+pub fn build_hf_legic_sim() -> String { "hf legic sim".to_string() }
+pub fn build_hf_14b_sim() -> String { "hf 14b sim".to_string() }

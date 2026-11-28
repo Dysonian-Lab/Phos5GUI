@@ -497,6 +497,7 @@ export const wizardMachine = setup({
             cardData: ({ event }) => event.type === 'LOAD_SAVED_CARD' ? event.cardData : null,
             cloneable: ({ event }) => event.type === 'LOAD_SAVED_CARD' ? event.cloneable : false,
             recommendedBlank: ({ event }) => event.type === 'LOAD_SAVED_CARD' ? event.recommendedBlank : null,
+            hfDumpInfo: ({ event }) => event.type === 'LOAD_SAVED_CARD' ? (event.cardData?.dump_file ?? null) : null,
           }),
         },
         DISCONNECT: { target: 'idle', actions: assign(() => initialContext) },
@@ -635,6 +636,13 @@ export const wizardMachine = setup({
                 const ws = event.output;
                 if (ws.step === 'HfDumpReady') return ws.data.dump_info;
                 return null;
+              },
+              cardData: ({ context, event }) => {
+                const ws = event.output;
+                if (ws.step !== 'HfDumpReady') return context.cardData;
+                const dumpPath = ws.data.dump_file ?? undefined;
+                if (!context.cardData) return context.cardData;
+                return dumpPath ? { ...context.cardData, dump_file: dumpPath } : context.cardData;
               },
             }),
           },

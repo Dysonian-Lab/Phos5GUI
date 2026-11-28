@@ -4,6 +4,7 @@ pub mod calypso;
 pub mod desfire;
 pub mod device;
 pub mod dump;
+pub mod emulate;
 pub mod emrtd;
 pub mod erase;
 pub mod felica;

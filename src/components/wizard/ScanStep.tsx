@@ -260,7 +260,7 @@ export function ScanStep({
             {(() => {
               const hasDump = !!cardData.dump_file;
               const isReadOnly = cardData.can_write === false;
-              const isBlankT55 = cardType === 'T55xx' && !hasDump;
+              const isBlankT55 = (cardType === 'T55xx' || cardType === 'EM4305') && !hasDump;
               if (isBlankT55) {
                 return (
                   <>

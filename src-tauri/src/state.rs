@@ -33,6 +33,7 @@ pub enum WizardState {
     },
     HfDumpReady {
         dump_info: String,
+        dump_file: Option<String>,
     },
     WaitingForBlank {
         expected_blank: BlankType,
@@ -91,6 +92,7 @@ pub enum WizardAction {
     },
     HfProcessComplete {
         dump_info: String,
+        dump_file: Option<String>,
     },
     CancelHfProcess,
     ProceedToWrite {
@@ -350,9 +352,10 @@ impl WizardMachine {
             // HfProcessing -> HfDumpReady (key recovery + dump complete)
             (
                 WizardState::HfProcessing { .. },
-                WizardAction::HfProcessComplete { dump_info },
+                WizardAction::HfProcessComplete { dump_info, dump_file },
             ) => WizardState::HfDumpReady {
                 dump_info: dump_info.clone(),
+                dump_file: dump_file.clone(),
             },
 
             // HfProcessing -> DeviceConnected (user cancelled)

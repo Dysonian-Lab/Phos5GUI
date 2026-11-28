@@ -14,6 +14,7 @@ export interface SavedCard {
   cloneable: boolean;
   recommendedBlank: string;
   createdAt: string;
+  dumpFile?: string | null;
 }
 
 /**

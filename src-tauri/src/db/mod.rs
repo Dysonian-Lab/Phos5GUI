@@ -41,9 +41,13 @@ impl Database {
                 decoded           TEXT NOT NULL DEFAULT '{}',
                 cloneable         INTEGER NOT NULL DEFAULT 1,
                 recommended_blank TEXT NOT NULL DEFAULT 'T5577',
-                created_at        TEXT NOT NULL
+                created_at        TEXT NOT NULL,
+                dump_file         TEXT
             );",
         )?;
+
+        // Migration: add dump_file column if missing
+        let _ = conn.execute("ALTER TABLE saved_cards ADD COLUMN dump_file TEXT", []);
 
         Ok(Database {
             conn: Mutex::new(conn),

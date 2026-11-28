@@ -299,6 +299,17 @@ pub async fn scan_card(
             if !caps.can_write {
                 card_data.non_cloneable_reason = caps.write_reason.clone();
             }
+            // Blank chip handling: a T55xx/EM4305 with no decoded credential payload.
+            if (card_type == CardType::T55xx || card_type == CardType::EM4305) && card_data.decoded.is_empty() {
+                card_data.can_read = false;
+                card_data.can_write = true;
+                card_data.can_emulate = false;
+                card_data.non_cloneable_reason = Some(if card_type == CardType::T55xx {
+                    "Blank T5577 chip — no credential payload to emulate or read.".to_string()
+                } else {
+                    "Blank EM4305 chip — no credential payload to emulate or read.".to_string()
+                });
+            }
             finish_scan(&machine, card_type, card_data)
         }
         None => {
@@ -491,146 +502,6 @@ fn finish_scan(
         recommended_blank,
     })?;
     Ok(m.current.clone())
-}
-
-
-#[tauri::command]
-pub async fn start_emulation(
-    app: AppHandle,
-    card_type: CardType,
-    card_data: crate::cards::types::CardData,
-    port: String,
-    hf_state: State<'_, HfOperationState>,
-) -> Result<(), AppError> {
-    use crate::pm3::command_builder;
-    let dumps_dir = get_dumps_dir();
-
-    // Verify dump file existence before launching simulation
-    if let Some(ref dump) = card_data.dump_file {
-        let dump_path = if std::path::Path::new(dump).is_absolute() {
-            std::path::PathBuf::from(dump)
-        } else {
-            dumps_dir.join(dump)
-        };
-        if !dump_path.exists() {
-            return Err(AppError::CommandFailed(format!("Emulation dump file not found: {:?}", dump_path)));
-        }
-    }
-
-    let cmd = match card_type {
-        CardType::MifareClassic1K | CardType::MifareClassic4K | CardType::MifareClassicMini
-        | CardType::MifareClassicPlus2K | CardType::MifareClassicPossible => {
-            command_builder::build_mf_sim(None, Some(&card_data.uid))
-        }
-        CardType::MifareUltralight | CardType::MifareUltralightC | CardType::MifareUltralightEV1
-        | CardType::NTAG | CardType::NTAG213 | CardType::NTAG215 | CardType::NTAG216 => {
-            format!("hf mfu sim -u {}", card_data.uid)
-        }
-        CardType::IClass | CardType::IClassElite | CardType::IClassSE => {
-            let dump = card_data.dump_file.clone().unwrap_or_default();
-            command_builder::build_hf_iclass_sim(&dump)
-        }
-        CardType::Felica => {
-            let dump = card_data.dump_file.clone().unwrap_or_default();
-            command_builder::build_hf_felica_sim(&dump)
-        }
-        CardType::EM4100 => {
-            format!("lf em 410x sim --id {}", card_data.uid)
-        }
-        CardType::HIDProx => {
-            let val = if !card_data.raw.is_empty() { &card_data.raw } else { &card_data.uid };
-            format!("lf hid sim -r {}", val)
-        }
-        CardType::Indala => {
-            let val = if !card_data.raw.is_empty() { &card_data.raw } else { &card_data.uid };
-            format!("lf indala sim -r {}", val)
-        }
-        CardType::AWID => {
-            let val = if !card_data.raw.is_empty() { &card_data.raw } else { &card_data.uid };
-            format!("lf awid sim -r {}", val)
-        }
-        CardType::IOProx => {
-            let val = if !card_data.raw.is_empty() { &card_data.raw } else { &card_data.uid };
-            format!("lf io sim -r {}", val)
-        }
-        CardType::Pyramid => {
-            let val = if !card_data.raw.is_empty() { &card_data.raw } else { &card_data.uid };
-            format!("lf pyramid sim -r {}", val)
-        }
-        CardType::Viking => {
-            let val = if !card_data.raw.is_empty() { &card_data.raw } else { &card_data.uid };
-            format!("lf viking sim -r {}", val)
-        }
-        CardType::Gallagher => {
-            let val = if !card_data.raw.is_empty() { &card_data.raw } else { &card_data.uid };
-            format!("lf gallagher sim -r {}", val)
-        }
-        CardType::Paradox => {
-            let val = if !card_data.raw.is_empty() { &card_data.raw } else { &card_data.uid };
-            format!("lf paradox sim -r {}", val)
-        }
-        CardType::SecuraKey => {
-            let val = if !card_data.raw.is_empty() { &card_data.raw } else { &card_data.uid };
-            format!("lf securakey sim -r {}", val)
-        }
-        CardType::Jablotron => {
-            let val = if !card_data.raw.is_empty() { &card_data.raw } else { &card_data.uid };
-            format!("lf jablotron sim -r {}", val)
-        }
-        CardType::Noralsy => {
-            let val = if !card_data.raw.is_empty() { &card_data.raw } else { &card_data.uid };
-            format!("lf noralsy sim -r {}", val)
-        }
-        CardType::Presco => {
-            let val = if !card_data.raw.is_empty() { &card_data.raw } else { &card_data.uid };
-            format!("lf presco sim -r {}", val)
-        }
-        CardType::Visa2000 => {
-            let val = if !card_data.raw.is_empty() { &card_data.raw } else { &card_data.uid };
-            format!("lf visa2000 sim -r {}", val)
-        }
-        CardType::NexWatch => {
-            let val = if !card_data.raw.is_empty() { &card_data.raw } else { &card_data.uid };
-            format!("lf nexwatch sim -r {}", val)
-        }
-        CardType::T55xx | CardType::EM4305 => {
-            return Err(AppError::CommandFailed("Emulation not supported directly for raw T5577/EM4305 chips. Clone to a physical blank tag instead.".to_string()));
-        }
-        _ => {
-            return Err(AppError::CommandFailed("Emulation not supported for this card type".to_string()));
-        }
-    };
-
-    // Spawn PM3 with CWD = dumps_dir
-    let args = ["-p", port.as_str(), "-c", cmd.as_str()];
-    // Use scope command
-    let child = app
-        .shell()
-        .command("proxmark3")
-        .args(&args)
-        .current_dir(&dumps_dir)
-        .spawn()
-        .map_err(|e| AppError::CommandFailed(format!("Failed to spawn emulation: {}", e)))?;
-    // store child
-    let child = child.1;
-    let mut lock = hf_state.child.lock().map_err(|e| AppError::CommandFailed(format!("HF state lock poisoned: {}", e)))?;
-    *lock = Some(child);
-    Ok(())
-}
-
-#[tauri::command]
-pub async fn stop_emulation(
-    hf_state: State<'_, HfOperationState>,
-) -> Result<(), AppError> {
-    let child = {
-        let mut lock = hf_state.child.lock().map_err(|e| AppError::CommandFailed(format!("HF state lock poisoned: {}", e)))?;
-        lock.take()
-    };
-    if let Some(c) = child {
-        let _ = c.kill();
-    }
-    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
-    Ok(())
 }
 
 

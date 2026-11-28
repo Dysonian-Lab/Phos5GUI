@@ -5,6 +5,7 @@ use crate::cards::types::{BlankType, CardType, RecoveryAction};
 use crate::error::AppError;
 use crate::logging;
 use crate::pm3::{command_builder, connection, output_parser};
+use crate::pm3::connection::get_dumps_dir;
 use crate::state::{WizardAction, WizardMachine, WizardState};
 
 /// Total progress steps for the T5577 write flow:
@@ -109,6 +110,79 @@ pub async fn write_clone_with_data(
             .lock()
             .map_err(|e| AppError::CommandFailed(format!("State lock poisoned: {}", e)))?;
         m.transition(WizardAction::StartWrite)?;
+    }
+
+    // Tier 1 high-level clone dispatch (mutually exclusive with Tier 2).
+    {
+        let helper_card_data = crate::cards::types::CardData {
+            uid: uid.clone(),
+            raw: decoded.get("raw").cloned().unwrap_or_else(|| uid.clone()),
+            decoded: decoded.clone(),
+            found: true,
+            card_type: Some(card_type.clone()),
+            subtype: None,
+            data: None,
+            can_read: true,
+            can_write: true,
+            can_emulate: true,
+            recommended_blank: None,
+            dump_file: None,
+            keys_found: 0,
+            read_error: None,
+            non_cloneable_reason: None,
+        };
+        if let Some(cmd) = par_clone_command(card_type.clone(), &helper_card_data)
+            .or_else(|| raw_clone_command(card_type.clone(), &helper_card_data))
+        {
+            connection::run_command(&app, &port, &cmd).await?;
+            logging::operation("WRITE CLONE", "tier1", &format!("cmd={}", cmd));
+            {
+                let mut m = machine
+                    .lock()
+                    .map_err(|e| AppError::CommandFailed(format!("State lock poisoned: {}", e)))?;
+                m.transition(WizardAction::WriteFinished)?;
+            }
+            return Ok({
+                let m = machine
+                    .lock()
+                    .map_err(|e| AppError::CommandFailed(format!("State lock poisoned: {}", e)))?;
+                m.current.clone()
+            });
+        }
+    }
+
+    // Tier 2 fallback: B0 config word + lf t55xx write for low-level types.
+    if let Some(cfg) = b0_config_word(card_type.clone()) {
+        let _ = connection::run_command(&app, &port, &format!("lf t55xx write -b 0 -d {}", cfg)).await;
+        logging::operation("WRITE CLONE", "tier2", &format!("b0={}", cfg));
+
+        // Write remaining data blocks from decoded t55xx_blk_<n> keys.
+        let mut has_blk_keys = false;
+        for (key, val) in &decoded {
+            if let Some(n) = key.strip_prefix("t55xx_blk_") {
+                has_blk_keys = true;
+                let _ = connection::run_command(&app, &port, &format!("lf t55xx write -b {} -d {}", n, val)).await;
+            }
+        }
+        // Fallback: slice raw into 8-char hex words for blocks 1 and 2.
+        if !has_blk_keys {
+            let raw = decoded.get("raw").cloned().unwrap_or_else(|| uid.clone());
+            let mut i = 0;
+            let chars: Vec<char> = raw.chars().collect();
+            while i + 8 <= chars.len() {
+                let chunk: String = chars[i..i+8].iter().collect();
+                let blk = (i / 8) + 1;
+                let _ = connection::run_command(&app, &port, &format!("lf t55xx write -b {} -d {}", blk, chunk)).await;
+                i += 8;
+            }
+        }
+
+        // Early return: do not fall through into PAC override or T55xx wipe.
+        {
+            let mut m = machine.lock().map_err(|e| AppError::CommandFailed(format!("State lock poisoned: {}", e)))?;
+            m.transition(WizardAction::WriteFinished)?;
+            return Ok(m.current.clone());
+        }
     }
 
     // PAC override: never use `lf pac clone` (firmware hang). Write Block 0
@@ -651,12 +725,44 @@ pub async fn verify_clone(
     // perfectly good T5577 died with "No tag found running: lf search".
     let verify_output = connection::run_search_command(&app, &port, "lf search").await?;
 
+    // Dump verification for T55xx / EM4305: re-read target and compare blocks.
+    let dump_mismatch = if source_card_type == CardType::T55xx || source_card_type == CardType::EM4305 {
+        let source_dump = source_decoded.as_ref().and_then(|d| d.get("dump_file").cloned());
+        if let Some(src_path) = source_dump {
+            let cmd = if source_card_type == CardType::T55xx {
+                "lf t55xx dump -f target_verify.bin"
+            } else {
+                "lf em 4x05 dump -f target_verify.bin"
+            };
+            if let Ok(_out) = connection::run_command(&app, &port, cmd).await {
+                let dumps_dir = get_dumps_dir();
+                let readback = dumps_dir.join("target_verify.bin");
+                if readback.exists() {
+                    let mismatches = crate::commands::hf_clone::compare_dump_files(&src_path, &readback.to_string_lossy(), 4);
+                    !mismatches.is_empty()
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
+        } else {
+            false
+        }
+    } else {
+        false
+    };
+
     // Use detailed verification if decoded fields are available
-    let (success, mismatched) = if let Some(ref decoded) = source_decoded {
+    let (mut success, mismatched) = if let Some(ref decoded) = source_decoded {
         output_parser::verify_match_detailed(&source_card_type, decoded, &verify_output)
     } else {
         output_parser::verify_match(&source_uid, &verify_output)
     };
+    if dump_mismatch {
+        success = false;
+        logging::line("Verification FAILED: Target dump file does not match source dump file.");
+    }
 
     // Record the verdict AND what was compared against what. "Verification
     // failed" with no record of the expected vs actual values is the hardest
@@ -866,3 +972,75 @@ pub async fn write_hitag2_paxton(
     Ok(())
 }
 
+
+
+// ---- Tier-1 / Tier-2 dispatch constants (Phase 6) ----
+
+/// Tier 2 B0 config words for low-level T55xx writes.
+pub fn b0_config_word(card_type: CardType) -> Option<&'static str> {
+    match card_type {
+        CardType::PAC => Some("00080080"),
+        CardType::AWID => Some("00107060"),
+        CardType::Pyramid => Some("00107080"),
+        CardType::IOProx => Some("00147040"),
+        CardType::GProxII => Some("00150060"),
+        CardType::Jablotron => Some("00158040"),
+        CardType::Viking => Some("00088040"),
+        CardType::Noralsy => Some("00088068"),
+        CardType::Presco => Some("00088088"),
+        CardType::Visa2000 => Some("00148068"),
+        _ => None,
+    }
+}
+
+/// Tier-1 parameter clone command (high-level). Returns None if not in PAR_CLONE_MAP.
+pub fn par_clone_command(card_type: CardType, card_data: &crate::cards::types::CardData) -> Option<String> {
+    match card_type {
+        CardType::EM4100 => Some(format!("lf em 410x clone --id {}", card_data.uid)),
+        CardType::HIDProx => Some(format!("lf hid clone -r {}", card_data.raw)),
+        CardType::Indala => Some(format!("lf indala clone -r {}", card_data.raw)),
+        CardType::FDX_B => {
+            let country = card_data.decoded.get("country")
+                .or_else(|| card_data.decoded.get("country_code"))
+                .cloned()
+                .unwrap_or_default();
+            let national = card_data.decoded.get("national")
+                .or_else(|| card_data.decoded.get("national_code"))
+                .cloned()
+                .unwrap_or_default();
+            if country.is_empty() && national.is_empty() {
+                None
+            } else {
+                Some(format!("lf fdxb clone --country {} --national {}", country, national))
+            }
+        }
+        CardType::Keri => {
+            let cn = card_data.decoded.get("cn")
+                .or_else(|| card_data.decoded.get("card_number"))
+                .cloned()
+                .unwrap_or_default();
+            if cn.is_empty() { None } else { Some(format!("lf keri clone -t i --cn {}", cn)) }
+        }
+        CardType::Nedap => Some("lf nedap clone".to_string()),
+        _ => None,
+    }
+}
+
+/// Tier-1 raw clone command (high-level).
+pub fn raw_clone_command(card_type: CardType, card_data: &crate::cards::types::CardData) -> Option<String> {
+    match card_type {
+        CardType::SecuraKey => Some(format!("lf securakey clone -r {}", card_data.raw)),
+        CardType::Gallagher => Some(format!("lf gallagher clone -r {}", card_data.raw)),
+        CardType::Paradox => Some(format!("lf paradox clone -r {}", card_data.raw)),
+        CardType::NexWatch => Some(format!("lf nexwatch clone -r {}", card_data.raw)),
+        _ => None,
+    }
+}
+
+/// Resolve a dump file path against get_dumps_dir and verify on disk.
+pub fn resolve_dump_path(dump: &str) -> Option<std::path::PathBuf> {
+    let dumps_dir = get_dumps_dir();
+    let p = std::path::PathBuf::from(dump);
+    let canonical = if p.is_absolute() { p } else { dumps_dir.join(p) };
+    if canonical.exists() { Some(canonical) } else { None }
+}

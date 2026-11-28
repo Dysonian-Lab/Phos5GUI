@@ -176,7 +176,7 @@ export type WizardState =
   | { step: 'BlankDetected'; data: { blank_type: BlankType; ready_to_write: boolean; existing_data_type: string | null } }
   | { step: 'Writing'; data: WriteProgress }
   | { step: 'HfProcessing'; data: { phase: string; keys_found: number; keys_total: number; elapsed_secs: number } }
-  | { step: 'HfDumpReady'; data: { dump_info: string } }
+  | { step: 'HfDumpReady'; data: { dump_info: string; dump_file?: string | null } }
   | { step: 'Verifying' }
   | { step: 'VerificationComplete'; data: VerificationResult }
   | { step: 'Complete'; data: CloneCompletion }
