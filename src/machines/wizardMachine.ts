@@ -600,6 +600,13 @@ export const wizardMachine = setup({
         START_EMULATION: {
           target: 'emulating',
         },
+        VIEW_CARD_DETAILS: {
+          actions: assign({
+            cardData: ({ context, event }) => context.cardData
+              ? { ...context.cardData, dump_file: event.dumpFile ?? context.cardData.dump_file }
+              : context.cardData,
+          }),
+        },
         BACK_TO_SCAN: {
           target: 'deviceConnected',
           actions: assign(() => clearCardFields),

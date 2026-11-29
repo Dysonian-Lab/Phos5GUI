@@ -22,6 +22,7 @@ interface ScanStepProps {
   onStopEmulation?: () => void;
   onReadCrack?: () => void;
   onRetryRead?: (key: string) => void;
+  onCardDataChange?: (cardData: CardData) => void;
 }
 
 const SPINNER_FRAMES = ['|', '/', '-', '\\'];
@@ -43,6 +44,7 @@ export function ScanStep({
   onStopEmulation,
   onReadCrack,
   onRetryRead,
+  onCardDataChange,
 }: ScanStepProps) {
   const sfx = useSfx();
   const [spinnerIdx, setSpinnerIdx] = useState(0);
@@ -281,8 +283,17 @@ export function ScanStep({
                       const memoryTypes = ['T55xx', 'EM4305', 'Hitag2', 'PaxtonNet2', 'PaxtonSwitch2'];
                       if (cardType && memoryTypes.includes(cardType) && cardData) {
                         invoke<string>('read_lf_memory_card', { cardType, cardData, port: device.port })
-                          .then(() => {})
-                          .catch(() => {});
+                          .then((dumpFilePath) => {
+                            if (dumpFilePath && onCardDataChange) {
+                              onCardDataChange({
+                                ...cardData,
+                                dump_file: dumpFilePath,
+                              });
+                            }
+                          })
+                          .catch((err) => {
+                            console.error('LF memory card read failed:', err);
+                          });
                       } else {
                         onReadCrack?.();
                       }

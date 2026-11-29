@@ -2048,7 +2048,11 @@ async fn try_sidecar_silent(
         .sidecar("binaries/proxmark3")
         .map_err(|e| AppError::CommandFailed(format!("Sidecar not available: {}", e)))?;
 
-    let output_future = sidecar.args(["-p", port, "-f", "-c", cmd]).output();
+    let dumps_dir = get_dumps_dir();
+    let output_future = sidecar
+        .args(["-p", port, "-f", "-c", cmd])
+        .current_dir(&dumps_dir)
+        .output();
 
     let output = match timeout(wait, output_future).await {
         Err(_) => {

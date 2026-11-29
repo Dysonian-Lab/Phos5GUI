@@ -574,58 +574,62 @@ pub async fn read_lf_memory_card(
             }
         }
         CardType::PaxtonNet2 => {
-            let cmd = "lf hitag dump --ht2 -k BDF5E846".to_string();
-            let _ = connection::run_command(&app, &port, &cmd).await?;
-            for ext in ["bin", "json", "eml"] {
-                let p = dumps_dir.join(format!("{}.{}", uid, ext));
-                if p.exists() {
-                    return Ok(p.to_string_lossy().to_string());
-                }
-            }
-            let default_bin = dumps_dir.join("dump.bin");
-            if default_bin.exists() {
-                let target = dumps_dir.join(format!("{}.bin", uid));
-                let _ = std::fs::rename(&default_bin, &target);
-                return Ok(target.to_string_lossy().to_string());
-            }
-            Err(AppError::CommandFailed("Paxton Net2 dump file not written to disk".to_string()))
+            read_hitag_dump(&app, &port, "lf hitag read --ht2 -k BDF5E846", &uid, &dumps_dir).await
         }
         CardType::PaxtonSwitch2 => {
-            let cmd = "lf hitag dump --ht2 -k 4D494B52".to_string();
-            let _ = connection::run_command(&app, &port, &cmd).await?;
-            for ext in ["bin", "json", "eml"] {
-                let p = dumps_dir.join(format!("{}.{}", uid, ext));
-                if p.exists() {
-                    return Ok(p.to_string_lossy().to_string());
-                }
-            }
-            let default_bin = dumps_dir.join("dump.bin");
-            if default_bin.exists() {
-                let target = dumps_dir.join(format!("{}.bin", uid));
-                let _ = std::fs::rename(&default_bin, &target);
-                return Ok(target.to_string_lossy().to_string());
-            }
-            Err(AppError::CommandFailed("Paxton Switch2 dump file not written to disk".to_string()))
+            read_hitag_dump(&app, &port, "lf hitag read --ht2 -k 4D494B52", &uid, &dumps_dir).await
         }
         CardType::Hitag2 => {
-            let cmd = "lf hitag dump --ht2".to_string();
-            let _ = connection::run_command(&app, &port, &cmd).await?;
-            for ext in ["bin", "json", "eml"] {
-                let p = dumps_dir.join(format!("{}.{}", uid, ext));
-                if p.exists() {
-                    return Ok(p.to_string_lossy().to_string());
-                }
-            }
-            let default_bin = dumps_dir.join("dump.bin");
-            if default_bin.exists() {
-                let target = dumps_dir.join(format!("{}.bin", uid));
-                let _ = std::fs::rename(&default_bin, &target);
-                return Ok(target.to_string_lossy().to_string());
-            }
-            Err(AppError::CommandFailed("Hitag2 dump file not written to disk".to_string()))
+            read_hitag_dump(&app, &port, "lf hitag read --ht2", &uid, &dumps_dir).await
         }
         _ => Err(AppError::CommandFailed("Not an LF memory card".to_string())),
     }
+}
+
+/// Run a `lf hitag read --ht2 [-k <key>]` and serialize the recovered page
+/// data into `dumps_dir/<uid>.bin`.
+///
+/// `lf hitag read` is stdout-only (no `-f` option), so the runner parses the
+/// page table (`  <n>/0x<addr> | xx xx xx xx`) into a byte buffer and writes it
+/// itself. If no page rows are present the raw stdout bytes are written instead
+/// so a dump file always exists for the write/verify phases.
+async fn read_hitag_dump(
+    app: &AppHandle,
+    port: &str,
+    cmd: &str,
+    uid: &str,
+    dumps_dir: &std::path::Path,
+) -> Result<String, AppError> {
+    let output = connection::run_command(app, port, cmd).await?;
+
+    let page_re = regex::Regex::new(r"(?m)^\s*\d+/0x[0-9A-Fa-f]+\s*\|\s*((?:[0-9A-Fa-f]{2}\s*)+)")
+        .map_err(|e| AppError::CommandFailed(format!("Hitag2 page regex error: {}", e)))?;
+
+    let mut bytes: Vec<u8> = Vec::new();
+    for cap in page_re.captures_iter(&output) {
+        for pair in cap[1].split_whitespace() {
+            if let Ok(b) = u8::from_str_radix(pair, 16) {
+                bytes.push(b);
+            }
+        }
+    }
+
+    let data = if bytes.is_empty() {
+        output.into_bytes()
+    } else {
+        bytes
+    };
+
+    let path = dumps_dir.join(format!("{}.bin", uid));
+    std::fs::write(&path, &data).map_err(|e| {
+        AppError::CommandFailed(format!(
+            "Failed to write Hitag2 dump '{}': {}",
+            path.to_string_lossy(),
+            e
+        ))
+    })?;
+
+    Ok(path.to_string_lossy().to_string())
 }
 
 

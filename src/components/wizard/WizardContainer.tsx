@@ -180,6 +180,9 @@ export function WizardContainer() {
                 createdAt: new Date().toISOString(),
               });
             }}
+            onCardDataChange={(cd) => {
+              wizard.send({ type: 'VIEW_CARD_DETAILS', dumpFile: cd.dump_file });
+            }}
             isLoading={false}
           />
         );

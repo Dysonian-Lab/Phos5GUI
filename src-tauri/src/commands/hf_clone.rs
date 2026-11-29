@@ -196,25 +196,6 @@ pub async fn hf_autopwn(
     }
 }
 
-/// Automated iCLASS key trial sequence.
-pub async fn iclass_automated_read(
-    app: &AppHandle,
-    port: &str,
-) -> Result<String, AppError> {
-    // Attempt 1
-    if connection::run_command(app, port, "hf iclass dump --ki 0").await.is_ok() {
-        return Ok("dump.bin".to_string());
-    }
-    // Attempt 2
-    if connection::run_command(app, port, "hf iclass dump -k AEA684A6DAB23278").await.is_ok() {
-        return Ok("dump.bin".to_string());
-    }
-    // Attempt 3
-    if connection::run_command(app, port, "hf iclass dump -k 2020666666668888").await.is_ok() {
-        return Ok("dump.bin".to_string());
-    }
-    Err(AppError::CommandFailed("KeyRequired".to_string()))
-}
 #[tauri::command]
 pub async fn cancel_hf_operation(
     hf_state: tauri::State<'_, HfOperationState>,
