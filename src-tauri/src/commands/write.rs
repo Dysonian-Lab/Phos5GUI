@@ -185,21 +185,6 @@ pub async fn write_clone_with_data(
         }
     }
 
-    // PAC override: never use `lf pac clone` (firmware hang). Write Block 0
-    // config word 00080080 via lf t55xx write, then data blocks.
-    if card_type == CardType::PAC {
-        write_pac_override(&app, &port).await?;
-        for (key, val) in &decoded {
-            if let Some(n) = key.strip_prefix("t55xx_blk_") {
-                let cmd = format!("lf t55xx write -b {} -d {}", n, val);
-                let _ = connection::run_command(&app, &port, &cmd).await;
-            }
-        }
-        let mut m = machine.lock().map_err(|e| AppError::CommandFailed(format!("State lock poisoned: {}", e)))?;
-        m.transition(WizardAction::WriteFinished)?;
-        return Ok(m.current.clone());
-    }
-
     // Hitag2 / Paxton write path
     if card_type == CardType::Hitag2 || card_type == CardType::PaxtonNet2 || card_type == CardType::PaxtonSwitch2 {
         let key = match card_type {
@@ -946,17 +931,6 @@ mod tests {
         .collect();
         assert!(!has_t55xx_blocks(&decoded));
     }
-}
-
-
-/// PAC override: never use `lf pac clone`. Write Block 0 config word 00080080
-/// (Direct modulation, RF/32, maxblock 4) via lf t55xx write, then data blocks.
-pub async fn write_pac_override(
-    app: &AppHandle,
-    port: &str,
-) -> Result<(), AppError> {
-    let _ = connection::run_command(app, port, "lf t55xx write -b 0 -d 00080080").await?;
-    Ok(())
 }
 
 /// Hitag2 / Paxton write path using lf hitag wrbl.
