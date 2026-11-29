@@ -254,6 +254,26 @@ pub async fn scan_card(
                             card_data.subtype = Some(ct.display_name().to_string());
                         }
                     }
+                    // Authenticated read of Block 7 (AA1 debit key) → decode H10301 26-bit Wiegand.
+                    // Best-effort: a failed read (Elite/SE keys) must not abort the scan.
+                    if let Ok(blk7) = connection::run_command(&app, &port, "hf iclass rdbl --blk 7 -k AEA684A6DAB23278").await {
+                        let re = regex::Regex::new(r"block\s+7/0x07\s*:\s*([0-9A-Fa-f\s]{23})").unwrap();
+                        if let Some(caps) = re.captures(&blk7) {
+                            let hex_bytes: Vec<u8> = caps[1]
+                                .split_whitespace()
+                                .filter_map(|b| u8::from_str_radix(b, 16).ok())
+                                .collect();
+                            if hex_bytes.len() == 8 {
+                                let cred = u32::from_be_bytes([hex_bytes[4], hex_bytes[5], hex_bytes[6], hex_bytes[7]]);
+                                let raw26 = cred & 0x03FF_FFFF;
+                                let fc = (raw26 >> 17) & 0xFF;
+                                let id = (raw26 >> 1) & 0xFFFF;
+                                card_data.decoded.insert("facility_code".to_string(), fc.to_string());
+                                card_data.decoded.insert("card_id".to_string(), id.to_string());
+                                card_data.decoded.insert("wiegand_format".to_string(), "H10301 (26-bit)".to_string());
+                            }
+                        }
+                    }
                 }
                 // DESFire subtype resolution
                 if card_type == CardType::DESFire {
