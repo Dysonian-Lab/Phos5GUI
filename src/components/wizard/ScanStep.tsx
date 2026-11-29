@@ -277,37 +277,55 @@ export function ScanStep({
               }
               if (needsDump) {
                 return (
-                  <button
-                    onClick={() => {
-                      sfx.action();
-                      const memoryTypes = ['T55xx', 'EM4305', 'Hitag2', 'PaxtonNet2', 'PaxtonSwitch2'];
-                      if (cardType && memoryTypes.includes(cardType) && cardData) {
-                        invoke<string>('read_lf_memory_card', { cardType, cardData, port: device.port })
-                          .then((dumpFilePath) => {
-                            if (dumpFilePath && onCardDataChange) {
-                              onCardDataChange({
-                                ...cardData,
-                                dump_file: dumpFilePath,
-                              });
-                            }
-                          })
-                          .catch((err) => {
-                            console.error('LF memory card read failed:', err);
-                          });
-                      } else {
-                        onReadCrack?.();
-                      }
-                    }}
-                    style={{
-                      ...btnBase,
-                      color: 'var(--green-bright)',
-                      border: '2px solid var(--green-bright)',
-                    }}
-                    onMouseEnter={(e) => { sfx.hover(); e.currentTarget.style.background = 'var(--green-ghost)'; }}
-                    onMouseLeave={(e) => { e.currentTarget.style.background = 'var(--bg-void)'; }}
-                  >
-                    [READ / CRACK CARD]
-                  </button>
+                  <>
+                    <button
+                      onClick={() => {
+                        sfx.action();
+                        const memoryTypes = ['T55xx', 'EM4305', 'Hitag2', 'PaxtonNet2', 'PaxtonSwitch2'];
+                        if (cardType && memoryTypes.includes(cardType) && cardData) {
+                          invoke<string>('read_lf_memory_card', { cardType, cardData, port: device.port })
+                            .then((dumpFilePath) => {
+                              if (dumpFilePath && onCardDataChange) {
+                                onCardDataChange({
+                                  ...cardData,
+                                  dump_file: dumpFilePath,
+                                });
+                              }
+                            })
+                            .catch((err) => {
+                              console.error('LF memory card read failed:', err);
+                            });
+                        } else {
+                          onReadCrack?.();
+                        }
+                      }}
+                      style={{
+                        ...btnBase,
+                        color: 'var(--green-bright)',
+                        border: '2px solid var(--green-bright)',
+                      }}
+                      onMouseEnter={(e) => { sfx.hover(); e.currentTarget.style.background = 'var(--green-ghost)'; }}
+                      onMouseLeave={(e) => { e.currentTarget.style.background = 'var(--bg-void)'; }}
+                    >
+                      [READ / CRACK CARD]
+                    </button>
+                    <button
+                      disabled
+                      title="Requires card dump — click Read/Crack first."
+                      style={{ ...btnBase, color: 'var(--green-dim)', border: '2px solid var(--green-dim)', opacity: 0.4, cursor: 'default' }}
+                    >
+                      [EMULATE]
+                    </button>
+                    {cloneable !== false && (
+                      <button
+                        disabled
+                        title="Requires card dump — click Read/Crack first."
+                        style={{ ...btnBase, color: 'var(--green-dim)', border: '2px solid var(--green-dim)', opacity: 0.4, cursor: 'default' }}
+                      >
+                        {'-->'} WRITE
+                      </button>
+                    )}
+                  </>
                 );
               }
               return (
