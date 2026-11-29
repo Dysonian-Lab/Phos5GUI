@@ -668,10 +668,11 @@ async fn write_em4305_flow(
 }
 
 /// Verify the clone by reading the written card and comparing fields.
-/// Uses type-specific reader commands for more accurate verification.
+/// Uses `lf search` (via `run_search_command`) plus a dump compare for
+/// T55xx/EM4305, or `verify_match_detailed` for static LF cards.
 ///
 /// `blank_type` is reserved for Phase 3 HF card verification where the blank
-/// type determines the verification command. Currently unused for LF cards.
+/// type determines the verification command.
 #[tauri::command]
 pub async fn verify_clone(
     app: AppHandle,

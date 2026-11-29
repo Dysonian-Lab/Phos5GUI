@@ -300,28 +300,7 @@ export function WizardContainer() {
             success={wizard.context.verifySuccess}
             mismatchedBlocks={wizard.context.mismatchedBlocks}
             isLoading={false}
-            onContinue={async () => {
-              const ctx = wizard.context;
-              if (ctx.cardData && ctx.verifySuccess === true) {
-                try {
-                  const { saveCloneRecord } = await import('../../lib/api');
-                  await saveCloneRecord({
-                    id: null,
-                    source_type: ctx.cardType ?? 'Unknown',
-                    source_uid: ctx.cardData.uid,
-                    target_type: ctx.blankType ?? ctx.recommendedBlank ?? 'Unknown',
-                    target_uid: ctx.cardData.uid,
-                    port: ctx.port ?? '',
-                    success: true,
-                    timestamp: ctx.completionTimestamp ?? new Date().toISOString(),
-                    notes: null,
-                  });
-                } catch (err) {
-                  console.error('Failed to log clone history:', err);
-                }
-              }
-              wizard.finish();
-            }}
+            onContinue={wizard.finish}
             onRetryWrite={wizard.reset}
             onReset={wizard.reset}
           />
