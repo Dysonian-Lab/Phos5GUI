@@ -32,7 +32,10 @@ pub async fn start_emulation(
         CardType::MifareClassic1K | CardType::MifareClassic4K | CardType::MifareClassicMini
         | CardType::MifareClassicPlus2K | CardType::MifareClassicPossible => {
             if let Some(ref dump) = card_data.dump_file {
-                let _ = std::process::Command::new("proxmark3").arg("-c").arg(format!("hf mf eload -f {}", dump)).output();
+                // Load the dump into emulator memory asynchronously (uses the
+                // correct port + dumps CWD) instead of a blocking sidecar spawn.
+                let eload_cmd = format!("hf mf eload -f {}", dump);
+                let _ = connection::run_command(&app, &port, &eload_cmd).await;
             }
             command_builder::build_mf_sim(None, Some(&card_data.uid))
         }
@@ -41,8 +44,21 @@ pub async fn start_emulation(
             command_builder::build_hf_mfu_sim(&card_data.uid)
         }
         CardType::IClass | CardType::IClassElite => {
-            let dump = card_data.dump_file.clone().unwrap_or_default();
-            command_builder::build_hf_iclass_sim(&dump)
+            if let Some(ref dump) = card_data.dump_file {
+                // v4.23346 `hf iclass sim` has no -f flag: upload the dump to
+                // emulator memory, then run a full 2k simulation from it.
+                let eload_cmd = format!("hf iclass eload -f {}", dump);
+                let _ = connection::run_command(&app, &port, &eload_cmd).await;
+                "hf iclass sim -t 3".to_string()
+            } else {
+                // No dump: simulate from the card's CSN (8-byte hex).
+                let csn = if !card_data.raw.is_empty() {
+                    &card_data.raw
+                } else {
+                    &card_data.uid
+                };
+                format!("hf iclass sim -t 0 --csn {}", csn)
+            }
         }
         CardType::Felica => {
             let dump = card_data.dump_file.clone().unwrap_or_default();
@@ -177,13 +193,17 @@ pub async fn start_emulation(
 pub async fn stop_emulation(
     hf_state: State<'_, HfOperationState>,
 ) -> Result<(), AppError> {
-    let child = {
-        let mut lock = hf_state.child.lock().map_err(|e| AppError::CommandFailed(format!("HF state lock poisoned: {}", e)))?;
-        lock.take()
-    };
-    if let Some(c) = child {
-        let _ = c.kill();
-    }
+    {
+        let mut lock = hf_state
+            .child
+            .lock()
+            .map_err(|e| AppError::CommandFailed(format!("Lock poisoned: {}", e)))?;
+        if let Some(c) = lock.take() {
+            let _ = c.kill();
+        }
+    } // MutexGuard dropped here, before the async cooldown.
+
+    // Allow the OS and serial driver 150ms to cleanly release the COM port.
     tokio::time::sleep(std::time::Duration::from_millis(150)).await;
     Ok(())
 }
