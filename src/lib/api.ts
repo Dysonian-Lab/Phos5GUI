@@ -245,11 +245,12 @@ export async function saveCard(card: {
   cardType: string;
   frequency: string;
   uid: string;
-  raw: string;
-  decoded: string;
-  cloneable: boolean;
-  recommendedBlank: string;
+  raw?: string;
+  decoded?: string;
+  cloneable?: boolean;
+  recommendedBlank?: string;
   createdAt: string;
+  dumpFile?: string;
 }): Promise<number> {
   return invoke<number>('save_card', { card });
 }

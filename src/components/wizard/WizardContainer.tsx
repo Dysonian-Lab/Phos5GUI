@@ -178,6 +178,7 @@ export function WizardContainer() {
                 cloneable: wizard.context.cloneable,
                 recommendedBlank: wizard.context.recommendedBlank ?? '',
                 createdAt: new Date().toISOString(),
+                dumpFile: wizard.context.cardData?.dump_file,
               });
             }}
             onCardDataChange={(cd) => {
@@ -299,7 +300,28 @@ export function WizardContainer() {
             success={wizard.context.verifySuccess}
             mismatchedBlocks={wizard.context.mismatchedBlocks}
             isLoading={false}
-            onContinue={wizard.finish}
+            onContinue={async () => {
+              const ctx = wizard.context;
+              if (ctx.cardData && ctx.verifySuccess === true) {
+                try {
+                  const { saveCloneRecord } = await import('../../lib/api');
+                  await saveCloneRecord({
+                    id: null,
+                    source_type: ctx.cardType ?? 'Unknown',
+                    source_uid: ctx.cardData.uid,
+                    target_type: ctx.blankType ?? ctx.recommendedBlank ?? 'Unknown',
+                    target_uid: ctx.cardData.uid,
+                    port: ctx.port ?? '',
+                    success: true,
+                    timestamp: ctx.completionTimestamp ?? new Date().toISOString(),
+                    notes: null,
+                  });
+                } catch (err) {
+                  console.error('Failed to log clone history:', err);
+                }
+              }
+              wizard.finish();
+            }}
             onRetryWrite={wizard.reset}
             onReset={wizard.reset}
           />
@@ -313,6 +335,26 @@ export function WizardContainer() {
             onReset={wizard.softReset}
             onBack={wizard.back}
             onDisconnect={wizard.disconnect}
+            onSave={async () => {
+              try {
+                const ctx = wizard.context;
+                const { saveCard } = await import('../../lib/api');
+                await saveCard({
+                  name: `${ctx.cardType ?? 'Card'} ${ctx.cardData?.uid ?? ''}`.trim(),
+                  cardType: ctx.cardType ?? '',
+                  frequency: ctx.frequency ?? '',
+                  uid: ctx.cardData?.uid ?? '',
+                  raw: ctx.cardData?.raw ?? '',
+                  decoded: JSON.stringify(ctx.cardData?.decoded ?? {}),
+                  cloneable: ctx.cloneable,
+                  recommendedBlank: ctx.recommendedBlank ?? '',
+                  createdAt: new Date().toISOString(),
+                  dumpFile: ctx.cardData?.dump_file,
+                });
+              } catch (err) {
+                console.error('Failed to save card:', err);
+              }
+            }}
           />
         );
       case 'Error':
