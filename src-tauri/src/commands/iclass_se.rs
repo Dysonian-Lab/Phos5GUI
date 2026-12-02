@@ -28,28 +28,86 @@ pub async fn iclass_se_info(
     Ok(info)
 }
 
+/// Run `hf iclass chk` — dictionary check of iCLASS AA1/AA2 keys.
+#[tauri::command]
+pub async fn iclass_chk(
+    app: AppHandle,
+    machine: State<'_, Mutex<WizardMachine>>,
+) -> Result<String, AppError> {
+    let port = get_port(&machine)?;
+    connection::run_command(&app, &port, "hf iclass chk").await
+}
+
+/// Run `hf iclass dump --ki 0` — dump iCLASS memory using the standard AA1 key.
+#[tauri::command]
+pub async fn iclass_dump(
+    app: AppHandle,
+    machine: State<'_, Mutex<WizardMachine>>,
+) -> Result<String, AppError> {
+    let port = get_port(&machine)?;
+    connection::run_command(&app, &port, "hf iclass dump --ki 0").await
+}
+
+/// Run `hf iclass rdbl --blk 7 -k AEA684A6DAB23278` — read Wiegand block 7.
+#[tauri::command]
+pub async fn iclass_rdbl7(
+    app: AppHandle,
+    machine: State<'_, Mutex<WizardMachine>>,
+) -> Result<String, AppError> {
+    let port = get_port(&machine)?;
+    connection::run_command(&app, &port, "hf iclass rdbl --blk 7 -k AEA684A6DAB23278").await
+}
+
 // ---------------------------------------------------------------------------
 // Helper: simple parser for hf iclass info (adjust to match actual PM3 output)
 // ---------------------------------------------------------------------------
 fn parse_iclass_se_output(output: &str) -> Result<IclassSeInfo, AppError> {
     let cleaned = crate::pm3::output_parser::strip_ansi(output);
-    let mut uid = None;
-    let mut atqa = None;
-    // Example lines from PM3:
-    //   [=] UID: 04 12 34 56 78
-    //   [=] ATQA: 00 02
+    let mut uid = String::new();
+    let mut config = String::new();
+    let mut card_type = String::new();
+    let mut credential = String::new();
+
+    // iCLASS is ISO 15693-based: the identifier is the CSN (8 bytes), not a
+    // 14443 UID, and there is no ATQA. Pull the CSN, config, card type and
+    // credential lines emitted by `hf iclass info`.
+    let csn_re = regex::Regex::new(r"(?i)CSN:\s*([0-9A-Fa-f]{2}(?:\s+[0-9A-Fa-f]{2}){7})").unwrap();
+    let config_re =
+        regex::Regex::new(r"(?i)Config:\s*([0-9A-Fa-f]{2}(?:\s+[0-9A-Fa-f]{2}){7})").unwrap();
+    let card_type_re = regex::Regex::new(r"(?i)Card type\.+\s*(.+)").unwrap();
+    let credential_re = regex::Regex::new(r"(?i)Credential\.+\s*(.+)").unwrap();
+
     for line in cleaned.lines() {
         let line = line.trim();
-        if line.starts_with("[=] UID:") {
-            uid = Some(line.split_whitespace().nth(1).unwrap_or("").to_uppercase());
-        } else if line.starts_with("[=] ATQA:") {
-            atqa = Some(line.split_whitespace().nth(1).unwrap_or("").to_uppercase());
+        if uid.is_empty() {
+            if let Some(c) = csn_re.captures(line) {
+                uid = c[1].to_uppercase();
+            }
+        }
+        if config.is_empty() {
+            if let Some(c) = config_re.captures(line) {
+                config = c[1].to_uppercase();
+            }
+        }
+        if card_type.is_empty() {
+            if let Some(c) = card_type_re.captures(line) {
+                card_type = c[1].trim().to_string();
+            }
+        }
+        if credential.is_empty() {
+            if let Some(c) = credential_re.captures(line) {
+                credential = c[1].trim().to_string();
+            }
         }
     }
+
     Ok(IclassSeInfo {
-        uid: uid.unwrap_or_default(),
-        atqa: atqa.unwrap_or_default(),
-        // add more fields as you discover them (e.g., SAK, etc.)
+        uid,
+        atqa: String::new(),
+        config,
+        card_type,
+        credential,
+        raw: cleaned,
     })
 }
 

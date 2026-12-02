@@ -9,6 +9,7 @@ export function MfViewStep({ advanced }: { advanced: ReturnType<typeof useAdvanc
   const [error, setError] = useState<string | null>(null);
   // Increment this to force DumpFilePicker to re-scan after a dump/autopwn
   const [refreshKey, setRefreshKey] = useState(0);
+  const [status, setStatus] = useState<string | null>(null);
 
   const getErrorMessage = (e: any): string => {
     if (typeof e === 'string') return e;
@@ -23,6 +24,7 @@ export function MfViewStep({ advanced }: { advanced: ReturnType<typeof useAdvanc
     setLoading(true);
     setError(null);
     setOutput(null);
+    setStatus(`Running ${label}…`);
     try {
       const result = await fn();
       setOutput(`=== ${label} ===\n${result}`);
@@ -35,6 +37,7 @@ export function MfViewStep({ advanced }: { advanced: ReturnType<typeof useAdvanc
       setError(getErrorMessage(e));
     } finally {
       setLoading(false);
+      setStatus(null);
     }
   };
 
@@ -42,9 +45,25 @@ export function MfViewStep({ advanced }: { advanced: ReturnType<typeof useAdvanc
     <div style={{ maxWidth: '640px' }}>
       <h3>Mifare View (RKF / VIGIK / HID PACS)</h3>
       <p style={{ color: 'var(--text-secondary)', fontSize: '13px', marginBottom: '12px' }}>
-        Decode MIFARE Classic dump files (RKF travel cards, VIGIK access, HID PACS).
-        Dump a card first using the buttons below, or use the wizard scan flow.
+        Crack, dump and decode MIFARE Classic cards (RKF travel cards, VIGIK access, HID PACS).
+        Start with <b>Autopwn</b> to recover keys and dump the card, then inspect the dump below.
       </p>
+
+      {/* Primary action: Autopwn — crack + dump + read in one step */}
+      <div style={{ marginBottom: '12px', padding: '14px', background: 'var(--bg-tertiary)', borderRadius: '6px', border: '1px solid var(--green-bright)' }}>
+        <div style={{ fontSize: '13px', marginBottom: '8px', color: 'var(--green-bright)' }}>
+          Crack &amp; read a card — nested / hardnested key recovery, then dump to disk.
+        </div>
+        <button onClick={() => run(advanced.hfMfAutopwn, 'autopwn')} disabled={loading}
+          style={{ background: 'var(--green-bright)', fontFamily: 'var(--font-mono)', fontSize: '14px', fontWeight: 700, padding: '8px 20px', cursor: loading ? 'default' : 'pointer', color: 'var(--bg-void)', border: '2px solid var(--green-bright)' }}>
+          {loading && status === 'Running autopwn…' ? 'Autopwn: Cracking…' : 'Autopwn: Crack & Read Card'}
+        </button>
+        {status === 'Running autopwn…' && (
+          <div style={{ marginTop: '8px', fontSize: '12px', color: 'var(--amber)', fontFamily: 'var(--font-mono)' }}>
+            Running nested / hardnested key recovery — this can take a while. Keep the card on the antenna.
+          </div>
+        )}
+      </div>
 
       {/* Read / Write / Break / Emulate section */}
       <div style={{ marginBottom: '12px', padding: '10px', background: 'var(--bg-tertiary)', borderRadius: '6px' }}>
@@ -57,10 +76,6 @@ export function MfViewStep({ advanced }: { advanced: ReturnType<typeof useAdvanc
           <button onClick={() => run(advanced.hfMfCview, 'cview')} disabled={loading}
             style={{ background: 'var(--bg-void)', fontFamily: 'var(--font-mono)', fontSize: '12px', padding: '4px 12px', cursor: 'pointer', color: 'var(--green-mid)', border: '1px solid var(--green-mid)' }}>
             CView
-          </button>
-          <button onClick={() => run(advanced.hfMfAutopwn, 'autopwn')} disabled={loading}
-            style={{ background: 'var(--bg-void)', fontFamily: 'var(--font-mono)', fontSize: '12px', padding: '4px 12px', cursor: 'pointer', color: 'var(--amber)', border: '1px solid var(--amber)' }}>
-            Autopwn
           </button>
           <button onClick={() => run(() => advanced.mfSim(), 'sim')} disabled={loading}
             style={{ background: 'var(--bg-void)', fontFamily: 'var(--font-mono)', fontSize: '12px', padding: '4px 12px', cursor: 'pointer', color: 'var(--green-mid)', border: '1px solid var(--green-mid)' }}>

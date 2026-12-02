@@ -2,7 +2,7 @@ import { useAdvanced } from '../../hooks/useAdvanced';
 import { useState } from 'react';
 
 export function IclassSeStep({ advanced }: { advanced: ReturnType<typeof useAdvanced> }) {
-  const [info, setInfo] = useState<null | { uid: string; atqa: string }>(null);
+  const [info, setInfo] = useState<null | { uid: string; config: string; card_type: string; credential: string }>(null);
   const [output, setOutput] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -33,9 +33,11 @@ export function IclassSeStep({ advanced }: { advanced: ReturnType<typeof useAdva
   const fetch = async () => {
     setLoading(true);
     setError(null);
+    setOutput(null);
     try {
       const data = await advanced.iclassSeInfo();
-      setInfo({ uid: data.uid, atqa: data.atqa });
+      setInfo({ uid: data.uid, config: data.config, card_type: data.card_type, credential: data.credential });
+      setOutput(data.raw);
     } catch (e: any) {
       setError(getErrorMessage(e));
     } finally {
@@ -44,28 +46,46 @@ export function IclassSeStep({ advanced }: { advanced: ReturnType<typeof useAdva
   };
 
   return (
-    <div style={{ maxWidth: '600px' }}>
-      <h3>iCLASS SE/SEOS</h3>
-      <div style={{ marginBottom: '12px' }}>
+    <div style={{ maxWidth: '640px' }}>
+      <h3>iCLASS / iCLASS SE Workbench</h3>
+
+      {/* Card Identification & Telemetry */}
+      <div style={{ marginBottom: '12px', padding: '10px', background: 'var(--bg-tertiary)', borderRadius: '6px' }}>
+        <div style={{ fontSize: '13px', marginBottom: '6px', color: 'var(--green-dim)' }}>Card Identification &amp; Telemetry</div>
         <button onClick={fetch} disabled={loading}>
-          {loading ? 'Querying…' : 'Read iCLASS SE/SEOS Tag'}
+          {loading ? 'Querying…' : 'Read iCLASS'}
         </button>
+        {info && (
+          <div style={{ marginTop: '12px', fontFamily: 'var(--font-mono)' }}>
+            <div>CSN: {info.uid || '—'}</div>
+            {info.card_type && <div>Card Type: {info.card_type}</div>}
+            {info.credential && <div>Credential: {info.credential}</div>}
+          </div>
+        )}
       </div>
 
-      {/* v4.23346: legbrute key recovery */}
-      <div style={{ marginBottom: '12px' }}>
+      {/* Key Check & Memory Read (Live Card) */}
+      <div style={{ marginBottom: '12px', padding: '10px', background: 'var(--bg-tertiary)', borderRadius: '6px' }}>
+        <div style={{ fontSize: '13px', marginBottom: '6px', color: 'var(--green-dim)' }}>Key Check &amp; Memory Read (Live Card)</div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+          <button onClick={() => run(advanced.iclassChk, 'chk')} disabled={loading}>Check Keys (Dictionary)</button>
+          <button onClick={() => run(advanced.iclassDump, 'dump')} disabled={loading}>Dump Memory (AA1 Key)</button>
+          <button onClick={() => run(advanced.iclassRdbl7, 'rdbl 7')} disabled={loading}>Read Wiegand (Block 7)</button>
+        </div>
+      </div>
+
+      {/* Advanced Key Recovery (LegRec / LegBrute) */}
+      <div style={{ marginBottom: '12px', padding: '10px', background: 'var(--bg-tertiary)', borderRadius: '6px' }}>
+        <div style={{ fontSize: '13px', marginBottom: '6px', color: 'var(--amber)' }}>Advanced Key Recovery (LegRec / LegBrute)</div>
+        <p style={{ color: 'var(--text-secondary)', fontSize: '12px', margin: '0 0 8px' }}>
+          Note: LegRec extracts 24-bit key deltas online; LegBrute is the offline 40-bit solver. Standard keys (AA1/AA2) can be read directly via Check Keys or Dump Memory above.
+        </p>
         <button onClick={() => run(advanced.iclassLegbrute, 'legbrute')} disabled={loading}>
-          Legbrute (key recovery)
+          LegBrute
         </button>
       </div>
 
       {error && (<div style={{ color: 'var(--red-bright)', marginTop: '12px' }}>Error: {error}</div>)}
-      {info && (
-        <div style={{ marginTop: '16px', fontFamily: 'var(--font-mono)' }}>
-          <div>UID: {info.uid}</div>
-          <div>ATQA: {info.atqa}</div>
-        </div>
-      )}
       {output && (
         <div style={{ marginTop: '16px', fontFamily: 'var(--font-mono)', whiteSpace: 'pre-wrap', background: 'var(--bg-tertiary)', padding: '12px', borderRadius: '6px' }}>
           {output}

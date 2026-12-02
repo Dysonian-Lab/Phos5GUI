@@ -1,12 +1,13 @@
 import { useAdvanced } from '../../hooks/useAdvanced';
 import { useState } from 'react';
+import { DumpFilePicker } from './DumpFilePicker';
 
 export function FelicaStep({ advanced }: { advanced: ReturnType<typeof useAdvanced> }) {
   const [info, setInfo] = useState<null | { idm: string; pmm: string }>(null);
   const [output, setOutput] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [dumpPath, setDumpPath] = useState<string>('');
+  const [selectedDump, setSelectedDump] = useState<string>('');
 
   const getErrorMessage = (e: any): string => {
     if (typeof e === 'string') return e;
@@ -55,13 +56,18 @@ export function FelicaStep({ advanced }: { advanced: ReturnType<typeof useAdvanc
 
       {/* v4.23346: sim from dump file */}
       <div style={{ marginBottom: '12px', padding: '10px', background: 'var(--bg-tertiary)', borderRadius: '6px' }}>
-        <label htmlFor='felica-dump' style={{ display: 'block', marginBottom: '4px', fontSize: '13px' }}>
-          Dump path (for sim):
+        <label style={{ display: 'block', marginBottom: '4px', fontSize: '13px' }}>
+          Dump file (for sim):
         </label>
-        <input id='felica-dump' type='text' value={dumpPath} onChange={(e) => setDumpPath(e.target.value)}
-          placeholder='e.g. C:/dumps/felica.dump' style={{ width: '100%', padding: '4px' }} />
-        <button onClick={() => run(() => advanced.felicaSim(dumpPath), 'sim')} disabled={loading || !dumpPath}
-          style={{ marginTop: '6px' }}>Simulate from dump</button>
+        <DumpFilePicker
+          advanced={advanced}
+          value={selectedDump}
+          onChange={setSelectedDump}
+          disabled={loading}
+          placeholder='e.g. hf-felica-0CCBF0CF-dump.bin'
+        />
+        <button onClick={() => run(() => advanced.felicaSim(selectedDump), 'sim')} disabled={loading || !selectedDump}
+          style={{ marginTop: '6px' }}>Simulate FeliCa</button>
       </div>
 
       {error && (<div style={{ color: 'var(--red-bright)', marginTop: '12px' }}>Error: {error}</div>)}

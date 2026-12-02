@@ -18,7 +18,6 @@ import { T55xxStep } from './T55xxStep';
 import { TraceStep } from './TraceStep';
 import { ScriptStep } from './ScriptStep';
 import { FirmwareStep } from './FirmwareStep';
-import { TuningStep } from './TuningStep';
 import { AntennaStep } from './AntennaStep';
 import React from 'react';
 import { useAdvanced } from '../../hooks/useAdvanced';
@@ -26,7 +25,7 @@ import { useAdvanced } from '../../hooks/useAdvanced';
 export function AdvancedContainer() {
   const advanced = useAdvanced();
 
-  const [active, setActive] = React.useState<'iso14b'|'iso15'|'felica'|'iclass'|'ics'|'legic'|'mfview'|'calypso'|'desfire'|'thinfilm'|'mad'|'nfc'|'mfu'|'emrtd'|'smartcard'|'antifuzz'|'t55xx'|'trace'|'script'|'firmware'|'tuning'|'antenna'>('iso14b');
+  const [active, setActive] = React.useState<'iso14b'|'iso15'|'felica'|'iclass'|'ics'|'legic'|'mfview'|'calypso'|'desfire'|'thinfilm'|'mad'|'nfc'|'mfu'|'emrtd'|'smartcard'|'antifuzz'|'t55xx'|'trace'|'script'|'firmware'|'antenna'>('iso14b');
 
   return (
     <div style={{ padding: '24px' }}>
@@ -52,8 +51,7 @@ export function AdvancedContainer() {
         <button onClick={() => setActive('trace')}>Trace</button>
         <button onClick={() => setActive('script')}>Lua Scripts</button>
         <button onClick={() => setActive('firmware')}>Firmware</button>
-        <button onClick={() => setActive('tuning')}>Tuning</button>
-        <button onClick={() => setActive('antenna')}>Antenna</button>
+        <button onClick={() => setActive('antenna')}>Antenna &amp; Tuning</button>
       </div>
 
       {active === 'iso14b' && <Iso14bStep advanced={advanced} />}
@@ -76,7 +74,6 @@ export function AdvancedContainer() {
       {active === 'trace' && <TraceStep advanced={advanced} />}
       {active === 'script' && <ScriptStep advanced={advanced} />}
       {active === 'firmware' && <FirmwareStep advanced={advanced} />}
-      {active === 'tuning' && <TuningStep advanced={advanced} />}
       {active === 'antenna' && <AntennaStep advanced={advanced} />}
     </div>
   );

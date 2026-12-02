@@ -31,6 +31,9 @@ export function LegicStep({ advanced }: { advanced: ReturnType<typeof useAdvance
   return (
     <div style={{ maxWidth: '600px' }}>
       <h3>LEGIC Info</h3>
+      <p style={{ color: 'var(--text-secondary)', fontSize: '13px', marginBottom: '12px' }}>
+        <code>hf legic info</code> targets Legic Prime (MIM22/256/1024) and Legic Advant (ISO 14443-A/15693) transponders.
+      </p>
       <button onClick={fetch} disabled={loading}>
         {loading ? 'Querying…' : 'Read LEGIC Tag'}
       </button>

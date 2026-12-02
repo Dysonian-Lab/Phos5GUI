@@ -205,6 +205,22 @@ export function DesfireStep({ advanced }: { advanced: ReturnType<typeof useAdvan
         reports its own errors. Leave a field blank to omit that option.
       </p>
 
+      {/* Quick discovery & enumeration (top priority) */}
+      <Section title="Quick Discovery & Enumeration">
+        <Row>
+          <button style={{ ...btn, fontWeight: 600, borderWidth: 2 }}
+            disabled={loading}
+            onClick={() => run(() => advanced.desfireBare('getversion'), 'mfdes getversion')}>
+            Card Info / Version
+          </button>
+          <button style={{ ...btn, fontWeight: 600, borderWidth: 2 }}
+            disabled={loading}
+            onClick={() => run(() => advanced.desfireBare('getaids'), 'mfdes getaids')}>
+            Enumerate AIDs
+          </button>
+        </Row>
+      </Section>
+
       {/* Quick actions */}
       <Section title="Quick actions">
         <Row>
@@ -250,41 +266,10 @@ export function DesfireStep({ advanced }: { advanced: ReturnType<typeof useAdvan
           <Field label="-k key">
             <input style={inputStyle} value={key} placeholder="16/32/48 hex"
               onChange={(e) => setKey(e.target.value)} />
-          </Field>
-          <Field label="--kdf">
-            <select style={inputStyle} value={kdf} onChange={(e) => setKdf(e.target.value)}>
-              <option value="">(default)</option>
-              {KDFS.map((k) => (
-                <option key={k} value={k}>{k}</option>
-              ))}
-            </select>
-          </Field>
-          <Field label="-i kdfi">
-            <input style={inputStyle} value={kdfi} onChange={(e) => setKdfi(e.target.value)} />
-          </Field>
-          <Field label="-m cmode">
-            <select style={inputStyle} value={cmode} onChange={(e) => setCmode(e.target.value)}>
-              <option value="">(default)</option>
-              {CMODES.map((c) => (
-                <option key={c} value={c}>{c}</option>
-              ))}
-            </select>
-          </Field>
-          <Field label="-c ccset">
-            <select style={inputStyle} value={ccset} onChange={(e) => setCcset(e.target.value)}>
-              <option value="">(default)</option>
-              {CCSETS.map((c) => (
-                <option key={c} value={c}>{c}</option>
-              ))}
-            </select>
-          </Field>
-          <Field label="--schann">
-            <select style={inputStyle} value={schann} onChange={(e) => setSchann(e.target.value)}>
-              <option value="">(default)</option>
-              {SCHANNS.map((c) => (
-                <option key={c} value={c}>{c}</option>
-              ))}
-            </select>
+            <button style={{ ...btn, fontSize: '10px', padding: '2px 6px', marginTop: '3px' }}
+              onClick={() => setKey('00000000000000000000000000000000')}>
+              Default Key (16x 00)
+            </button>
           </Field>
           <Field label="--aid">
             <input style={inputStyle} value={aid} placeholder="3 bytes"
@@ -293,25 +278,67 @@ export function DesfireStep({ advanced }: { advanced: ReturnType<typeof useAdvan
           <Field label="-n keyno">
             <input style={inputStyle} value={keyno} onChange={(e) => setKeyno(e.target.value)} />
           </Field>
-          <Field label="--isoid">
-            <input style={inputStyle} value={isoid} placeholder="2 bytes"
-              onChange={(e) => setIsoid(e.target.value)} />
-          </Field>
-          <Field label="--dfname">
-            <input style={inputStyle} value={dfname} placeholder="hex"
-              onChange={(e) => setDfname(e.target.value)} />
-          </Field>
-          <Field label="--fid">
-            <input style={inputStyle} value={fid} placeholder="1 byte"
-              onChange={(e) => setFid(e.target.value)} />
-          </Field>
-          <Field label="--isofid">
-            <input style={inputStyle} value={isofid} onChange={(e) => setIsofid(e.target.value)} />
-          </Field>
-          <Field label="-d data">
-            <input style={inputStyle} value={dataHex} onChange={(e) => setDataHex(e.target.value)} />
-          </Field>
         </Grid>
+        <details style={{ marginBottom: '8px' }}>
+          <summary style={{ fontSize: '12px', color: 'var(--green-mid)', cursor: 'pointer', marginBottom: '6px', userSelect: 'none' }}>
+            Advanced Protocol &amp; Framing Options
+          </summary>
+          <Grid>
+            <Field label="--kdf">
+              <select style={inputStyle} value={kdf} onChange={(e) => setKdf(e.target.value)}>
+                <option value="">(default)</option>
+                {KDFS.map((k) => (
+                  <option key={k} value={k}>{k}</option>
+                ))}
+              </select>
+            </Field>
+            <Field label="-i kdfi">
+              <input style={inputStyle} value={kdfi} onChange={(e) => setKdfi(e.target.value)} />
+            </Field>
+            <Field label="-m cmode">
+              <select style={inputStyle} value={cmode} onChange={(e) => setCmode(e.target.value)}>
+                <option value="">(default)</option>
+                {CMODES.map((c) => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+              </select>
+            </Field>
+            <Field label="-c ccset">
+              <select style={inputStyle} value={ccset} onChange={(e) => setCcset(e.target.value)}>
+                <option value="">(default)</option>
+                {CCSETS.map((c) => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+              </select>
+            </Field>
+            <Field label="--schann">
+              <select style={inputStyle} value={schann} onChange={(e) => setSchann(e.target.value)}>
+                <option value="">(default)</option>
+                {SCHANNS.map((c) => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+              </select>
+            </Field>
+            <Field label="--isoid">
+              <input style={inputStyle} value={isoid} placeholder="2 bytes"
+                onChange={(e) => setIsoid(e.target.value)} />
+            </Field>
+            <Field label="--dfname">
+              <input style={inputStyle} value={dfname} placeholder="hex"
+                onChange={(e) => setDfname(e.target.value)} />
+            </Field>
+            <Field label="--fid">
+              <input style={inputStyle} value={fid} placeholder="1 byte"
+                onChange={(e) => setFid(e.target.value)} />
+            </Field>
+            <Field label="--isofid">
+              <input style={inputStyle} value={isofid} onChange={(e) => setIsofid(e.target.value)} />
+            </Field>
+            <Field label="-d data">
+              <input style={inputStyle} value={dataHex} onChange={(e) => setDataHex(e.target.value)} />
+            </Field>
+          </Grid>
+        </details>
         <Checks
           items={[
             ['--no-auth', noAuth, setNoAuth],

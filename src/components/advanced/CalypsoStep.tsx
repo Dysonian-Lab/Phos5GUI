@@ -33,12 +33,12 @@ export function CalypsoStep({ advanced }: { advanced: ReturnType<typeof useAdvan
     <div style={{ maxWidth: '600px' }}>
       <h3>Calypso</h3>
       <p style={{ color: 'var(--text-secondary)', fontSize: '13px', marginBottom: '12px' }}>
-        Calypso v4.23346: info / dump / list
+        Calypso Ticketing &amp; Transit Smartcard Analysis (CD97/B', GTML)
       </p>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
-        <button onClick={() => run(advanced.calypsoInfo, 'info')} disabled={loading}>Info</button>
-        <button onClick={() => run(advanced.calypsoDump, 'dump')} disabled={loading}>Dump</button>
-        <button onClick={() => run(advanced.calypsoList, 'list')} disabled={loading}>List</button>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '12px' }}>
+        <button onClick={() => run(advanced.calypsoInfo, 'info')} disabled={loading}>1. Interrogate Card (Info)</button>
+        <button onClick={() => run(advanced.calypsoList, 'list')} disabled={loading}>2. List Application Directory</button>
+        <button onClick={() => run(advanced.calypsoDump, 'dump')} disabled={loading}>3. Dump Environment &amp; Records</button>
       </div>
       {error && (<div style={{ color: 'var(--red-bright)', marginTop: '12px' }}>Error: {error}</div>)}
       {output && (

@@ -34,21 +34,25 @@ fn parse_iso15_output(output: &str) -> Result<Iso15Info, AppError> {
     let cleaned = crate::pm3::output_parser::strip_ansi(output);
     let mut uid = None;
     let mut dsfid = None;
-    // Example lines from PM3 (need to verify actual output):
+    let mut afi = None;
+    // Example lines from PM3:
     //   [=] UID: 01 02 03 04 05 06 07 08
     //   [=] DSFID: 01
+    //   [=] AFI: 01
     for line in cleaned.lines() {
         let line = line.trim();
         if line.starts_with("[=] UID:") {
             uid = Some(line.split_whitespace().nth(1).unwrap_or("").to_uppercase());
         } else if line.starts_with("[=] DSFID:") {
             dsfid = Some(line.split_whitespace().nth(1).unwrap_or("").to_uppercase());
+        } else if line.starts_with("[=] AFI:") {
+            afi = Some(line.split_whitespace().nth(1).unwrap_or("").to_uppercase());
         }
     }
     Ok(Iso15Info {
         uid: uid.unwrap_or_default(),
         dsfid: dsfid.unwrap_or_default(),
-        // add more fields as you discover them (AFI, etc.)
+        afi: afi.unwrap_or_default(),
     })
 }
 

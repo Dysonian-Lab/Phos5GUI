@@ -29,6 +29,7 @@ export interface Iso14bInfo {
 export interface Iso15Info {
   uid: string;
   dsfid: string;
+  afi: string;
 }
 
 export interface FelicaInfo {
@@ -39,6 +40,10 @@ export interface FelicaInfo {
 export interface IclassSeInfo {
   uid: string;
   atqa: string;
+  config: string;
+  card_type: string;
+  credential: string;
+  raw: string;
 }
 
 export interface LegicInfo {
@@ -79,6 +84,9 @@ export const useAdvanced = () => ({
 
   // iCLASS SE/SEOS
   iclassSeInfo: async () => invoke<IclassSeInfo>('iclass_se_info'),
+  iclassChk: async () => invoke<string>('iclass_chk'),
+  iclassDump: async () => invoke<string>('iclass_dump'),
+  iclassRdbl7: async () => invoke<string>('iclass_rdbl7'),
   // iCLASS v4.23346: legbrute key recovery
   iclassLegbrute: async () => invoke<string>('iclass_legbrute'),
 
@@ -89,6 +97,7 @@ export const useAdvanced = () => ({
   mfuChk: async () => invoke<string>('mfu_chk'),
   mfuNdefwrite: async (data: string) => invoke<string>('mfu_ndefwrite', { data: data }),
   mfuNdefformat: async () => invoke<string>('mfu_ndefformat'),
+  mfuNdefread: async () => invoke<string>('mfu_ndefread'),
 
   // MF v4.23346: chk (cchk + aeschk merged)
   mfChk: async () => invoke<string>('mf_chk'),
@@ -171,6 +180,7 @@ export const useAdvanced = () => ({
   lfT55xxChkPwds: async () => invoke<string>('lf_t55xx_chk_pwds'),
   lfT55xxDangerraw: async () => invoke<string>('lf_t55xx_dangerraw'),
   lfT55xxWakeup: async () => invoke<string>('lf_t55xx_wakeup'),
+  lfT55xxDetect: async () => invoke<string>('lf_t55xx_detect'),
 
   // HF 14a antifuzz v4.23346
   hf14aAntifuzz: async () => invoke<string>('hf_14a_antifuzz'),
@@ -190,6 +200,7 @@ export const useAdvanced = () => ({
 
   // Trace v4.23346
   traceClear: async () => invoke<string>('trace_clear'),
+  traceList: async () => invoke<string>('trace_list'),
 
   // LF Trovan v4.23346
   lfTrovan: async () => invoke<string>('lf_trovan'),

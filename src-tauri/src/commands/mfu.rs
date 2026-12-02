@@ -37,6 +37,16 @@ pub async fn mfu_ndefformat(
     connection::run_command(&app, &port, command_builder::build_mfuf_ndefformat()).await
 }
 
+/// Run `hf mfu ndefread` — read NDEF records from card (v4.23346).
+#[tauri::command]
+pub async fn mfu_ndefread(
+    app: AppHandle,
+    machine: State<'_, Mutex<WizardMachine>>,
+) -> Result<String, AppError> {
+    let port = get_port(&machine)?;
+    connection::run_command(&app, &port, command_builder::build_mfu_ndefread()).await
+}
+
 fn get_port(machine: &State<'_, Mutex<WizardMachine>>) -> Result<String, AppError> {
     let m = machine
         .lock()

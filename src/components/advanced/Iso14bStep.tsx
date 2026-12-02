@@ -49,13 +49,15 @@ export function Iso14bStep({ advanced }: { advanced: ReturnType<typeof useAdvanc
   return (
     <div style={{ maxWidth: '600px' }}>
       <h3>ISO 14443‑B</h3>
+      <div style={{ fontSize: '13px', marginBottom: '6px', color: 'var(--green-dim)' }}>Interrogate</div>
       <div style={{ marginBottom: '12px' }}>
         <button onClick={fetch} disabled={loading}>
-          {loading ? 'Querying…' : 'Read ISO 14443‑B Tag'}
+          {loading ? 'Querying…' : 'Info'}
         </button>
       </div>
 
       {/* v4.23346: rdbl / ctrdbl / view --selftest / view -f */}
+      <div style={{ fontSize: '13px', marginBottom: '6px', color: 'var(--green-dim)' }}>Read</div>
       <div style={{ marginBottom: '12px', padding: '10px', background: 'var(--bg-tertiary)', borderRadius: '6px' }}>
         <label htmlFor='14b-block' style={{ display: 'block', marginBottom: '4px', fontSize: '13px' }}>
           Block number:

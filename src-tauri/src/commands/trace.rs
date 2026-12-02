@@ -16,6 +16,16 @@ pub async fn trace_clear(
     connection::run_command(&app, &port, command_builder::build_trace_clear()).await
 }
 
+/// Run `trace list -t -u` — list the client-side trace buffer.
+#[tauri::command]
+pub async fn trace_list(
+    app: AppHandle,
+    machine: State<'_, Mutex<WizardMachine>>,
+) -> Result<String, AppError> {
+    let port = get_port(&machine)?;
+    connection::run_command(&app, &port, command_builder::build_trace_list()).await
+}
+
 fn get_port(machine: &State<'_, Mutex<WizardMachine>>) -> Result<String, AppError> {
     let m = machine
         .lock()

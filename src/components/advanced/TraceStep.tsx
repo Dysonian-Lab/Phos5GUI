@@ -33,10 +33,11 @@ export function TraceStep({ advanced }: { advanced: ReturnType<typeof useAdvance
     <div style={{ maxWidth: '600px' }}>
       <h3>Trace Buffer</h3>
       <p style={{ color: 'var(--text-secondary)', fontSize: '13px', marginBottom: '12px' }}>
-        Trace v4.23346: clear the client-side trace buffer
+        Trace v4.23346: inspect and clear the client-side trace buffer
       </p>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '12px' }}>
-        <button onClick={() => run(advanced.traceClear, 'clear')} disabled={loading}>Clear</button>
+        <button onClick={() => run(advanced.traceList, 'list')} disabled={loading}>View / List Trace Buffer</button>
+        <button onClick={() => run(advanced.traceClear, 'clear')} disabled={loading}>Clear Buffer</button>
       </div>
       {error && (<div style={{ color: 'var(--red-bright)', marginTop: '12px' }}>Error: {error}</div>)}
       {output && (

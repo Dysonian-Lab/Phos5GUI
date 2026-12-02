@@ -33,6 +33,9 @@ export function SmartcardStep({ advanced }: { advanced: ReturnType<typeof useAdv
   return (
     <div style={{ maxWidth: '600px' }}>
       <h3>Smart Card (ISO 7816-3)</h3>
+      <div style={{ marginBottom: '12px', padding: '10px', background: 'var(--bg-tertiary)', borderRadius: '6px', border: '1px solid var(--amber)', color: 'var(--amber)', fontSize: '12px' }}>
+        Notice: Contact Smartcard operations (ISO 7816) require an external reader module or auxiliary GPIO breakout on Proxmark5. These commands will not interact with contactless HF/LF coils.
+      </div>
       <p style={{ color: 'var(--text-secondary)', fontSize: '13px', marginBottom: '12px' }}>
         Smart card v4.23346: PPS — Protocol Parameter Selection (RDV4 module required)
       </p>

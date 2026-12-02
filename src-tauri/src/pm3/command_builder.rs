@@ -849,6 +849,11 @@ pub fn build_trace_clear() -> &'static str {
     "trace clear"
 }
 
+/// `trace list -t -u` — list the client-side trace buffer with timestamps.
+pub fn build_trace_list() -> &'static str {
+    "trace list -t -u"
+}
+
 // ---------------------------------------------------------------------------
 // HF 14a antifuzz v4.23346
 // ---------------------------------------------------------------------------
@@ -908,6 +913,11 @@ pub fn build_mfu_ndefwrite(ndef_data: &str) -> String {
 /// `hf mfu ndefformat` — format card as NFC tag.
 pub fn build_mfuf_ndefformat() -> &'static str {
     "hf mfu ndefformat"
+}
+
+/// `hf mfu ndefread` — read NDEF records from card.
+pub fn build_mfu_ndefread() -> &'static str {
+    "hf mfu ndefread"
 }
 
 // ---------------------------------------------------------------------------

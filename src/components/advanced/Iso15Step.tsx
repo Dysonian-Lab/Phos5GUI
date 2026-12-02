@@ -2,7 +2,7 @@ import { useAdvanced } from '../../hooks/useAdvanced';
 import { useState } from 'react';
 
 export function Iso15Step({ advanced }: { advanced: ReturnType<typeof useAdvanced> }) {
-  const [info, setInfo] = useState<null | { uid: string; dsfid: string }>(null);
+  const [info, setInfo] = useState<null | { uid: string; dsfid: string; afi: string }>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -20,7 +20,7 @@ export function Iso15Step({ advanced }: { advanced: ReturnType<typeof useAdvance
     setError(null);
     try {
       const data = await advanced.iso15Info();
-      setInfo({ uid: data.uid, dsfid: data.dsfid });
+      setInfo({ uid: data.uid, dsfid: data.dsfid, afi: data.afi });
     } catch (e: any) {
       setError(getErrorMessage(e));
     } finally {
@@ -31,6 +31,9 @@ export function Iso15Step({ advanced }: { advanced: ReturnType<typeof useAdvance
   return (
     <div style={{ maxWidth: '600px' }}>
       <h3>ISO 15693 Info</h3>
+      <p style={{ color: 'var(--text-secondary)', fontSize: '13px', marginBottom: '12px' }}>
+        ISO 15693 / ICODE / SLIX / Tag-it Vicinity Card Interrogation
+      </p>
       <button onClick={fetch} disabled={loading}>
         {loading ? 'Querying…' : 'Read ISO 15693 Tag'}
       </button>
@@ -43,8 +46,9 @@ export function Iso15Step({ advanced }: { advanced: ReturnType<typeof useAdvance
 
       {info && (
         <div style={{ marginTop: '16px', fontFamily: 'var(--font-mono)' }}>
-          <div>UID: {info.uid}</div>
-          <div>DSFID: {info.dsfid}</div>
+          <div>UID: {info.uid || '—'}</div>
+          <div>DSFID: {info.dsfid || '—'}</div>
+          {info.afi && <div>AFI: {info.afi}</div>}
         </div>
       )}
     </div>

@@ -28,6 +28,7 @@ pub struct Iso14bInfo {
 pub struct Iso15Info {
     pub uid: String,
     pub dsfid: String,
+    pub afi: String,
 }
 
 // Felica Info structure
@@ -42,6 +43,10 @@ pub struct FelicaInfo {
 pub struct IclassSeInfo {
     pub uid: String,
     pub atqa: String,
+    pub config: String,
+    pub card_type: String,
+    pub credential: String,
+    pub raw: String,
 }
 
 // LEGIC Info structure
@@ -175,6 +180,7 @@ pub fn run() {
             commands::iso14b::lf_t55xx_chk_pwds,
             commands::iso14b::lf_t55xx_dangerraw,
             commands::iso14b::lf_t55xx_wakeup,
+            commands::iso14b::lf_t55xx_detect,
             commands::iso15::iso15_info,
             commands::felica::felica_info,
             commands::ics_decoder::ics_list_ports,
@@ -192,6 +198,7 @@ pub fn run() {
             commands::smartcard::smart_pps_t1,
             commands::smartcard::smart_pps_ta1,
             commands::trace::trace_clear,
+            commands::trace::trace_list,
             commands::calypso::calypso_info,
             commands::calypso::calypso_dump,
             commands::calypso::calypso_list,
@@ -225,8 +232,13 @@ pub fn run() {
             commands::mfu::mfu_chk,
             commands::mfu::mfu_ndefwrite,
             commands::mfu::mfu_ndefformat,
+            commands::mfu::mfu_ndefread,
             commands::mf::mf_chk,
             commands::felica_sim::felica_sim,
+            commands::iclass_se::iclass_se_info,
+            commands::iclass_se::iclass_chk,
+            commands::iclass_se::iclass_dump,
+            commands::iclass_se::iclass_rdbl7,
             commands::iclass_legbrute::iclass_legbrute,
             commands::lf_trovan::lf_trovan,
             commands::script::run_script,

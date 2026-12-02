@@ -166,6 +166,10 @@ const sweep = async () => {
             style={{ background: 'var(--bg-void)', fontFamily: 'var(--font-mono)', fontSize: '12px', padding: '4px 12px', cursor: 'pointer', color: isSweeping ? 'var(--red-bright)' : 'var(--amber)', border: '1px solid ' + (isSweeping ? 'var(--red-bright)' : 'var(--amber)') }}>
             {isSweeping ? 'Stop Sweep' : 'Start Sweep'}
           </button>
+          <button onClick={() => run(advanced.lfTune, 'lf tune')} disabled={loading}
+            style={{ background: 'var(--bg-void)', fontFamily: 'var(--font-mono)', fontSize: '12px', padding: '4px 12px', cursor: 'pointer', color: 'var(--green-mid)', border: '1px solid var(--green-mid)' }}>
+            Apply LF Tune
+          </button>
         </div>
 
         <div style={{ marginBottom: '8px', fontSize: '11px', color: 'var(--amber)', fontFamily: 'var(--font-mono)' }}>

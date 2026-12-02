@@ -34,18 +34,19 @@ export function MadStep({ advanced }: { advanced: ReturnType<typeof useAdvanced>
     <div style={{ maxWidth: '600px' }}>
       <h3>MAD (Mifare Application Directory)</h3>
       <p style={{ color: 'var(--text-secondary)', fontSize: '13px', marginBottom: '12px' }}>
-        MAD v4.23346: read / write / verify / decode / encode
+        Inspects and edits MIFARE Application Directory (MAD) sectors (Sectors 0 &amp; 16 for MAD1/MAD2).
+        For general card reading and key cracking, use the Mifare View / Autopwn tool.
       </p>
 
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '12px' }}>
-        <button onClick={() => run(advanced.madRead, 'read')} disabled={loading}>Read</button>
+        <button onClick={() => run(advanced.madRead, 'read')} disabled={loading}>Read MAD Directory</button>
         <button onClick={() => run(advanced.madVerify, 'verify')} disabled={loading}>Verify</button>
         <button onClick={() => run(advanced.madDecode, 'decode')} disabled={loading}>Decode</button>
       </div>
 
       <div style={{ marginBottom: '12px', padding: '10px', background: 'var(--bg-tertiary)', borderRadius: '6px' }}>
         <label htmlFor='mad-data' style={{ display: 'block', marginBottom: '4px', fontSize: '13px' }}>
-          Data (for write / encode):
+          MAD pointer data (for write / encode):
         </label>
         <input id='mad-data' type='text' value={data} onChange={(e) => setData(e.target.value)}
           placeholder='e.g. 0001020304' style={{ width: '100%', padding: '4px' }} />

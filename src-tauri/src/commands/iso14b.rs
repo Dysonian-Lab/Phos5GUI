@@ -303,6 +303,16 @@ pub async fn lf_t55xx_set_config(
     connection::run_command(&app, &port, command_builder::build_lf_t55xx_set_config()).await
 }
 
+/// Run `lf t55xx detect` — detect a T55xx-compatible silicon tag.
+#[tauri::command]
+pub async fn lf_t55xx_detect(
+    app: AppHandle,
+    machine: State<'_, Mutex<WizardMachine>>,
+) -> Result<String, AppError> {
+    let port = get_port(&machine)?;
+    connection::run_command(&app, &port, command_builder::build_t5577_detect()).await
+}
+
 /// Run `lf t55xx chk` — check T55xx passwords.
 #[tauri::command]
 pub async fn lf_t55xx_chk_pwds(
