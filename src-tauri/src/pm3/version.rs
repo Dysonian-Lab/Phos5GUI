@@ -102,7 +102,9 @@ pub fn compare_versions(client_ver: &str, os_ver: &str) -> bool {
     // carries neither a commit hash nor a vX.Y version - e.g. a client and
     // firmware built together from a source tarball, which report
     // "Iceman/master/release (no_git)".
-    if client_ver.trim() == os_ver.trim() {
+    // Only if the string looks like a client/firmware version, so two equal
+    // garbage strings still count as a mismatch and the flash prompt shows.
+    if client_ver.trim() == os_ver.trim() && looks_like_version(client_ver) {
         return true;
     }
 
@@ -124,6 +126,20 @@ pub fn compare_versions(client_ver: &str, os_ver: &str) -> bool {
 
     // Can't compare — assume mismatch
     false
+}
+
+/// True for strings shaped like the version the client and firmware report,
+/// `<owner>/<branch>/<tag>` followed by details, e.g.
+/// "Iceman/master/v4.20728-123-gdf01f8a" or "Iceman/master/release (no_git)".
+fn looks_like_version(v: &str) -> bool {
+    let first = v.split_whitespace().next().unwrap_or("");
+    let parts: Vec<&str> = first.split('/').collect();
+    parts.len() >= 3
+        && parts.iter().all(|p| {
+            !p.is_empty()
+                && p.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "-_.+".contains(c))
+        })
 }
 
 /// Detect hardware variant from `hw version` output.
@@ -314,6 +330,13 @@ mod tests {
         // Client and firmware built together from a source tarball.
         let v = "Iceman/master/release (no_git)-suspect  no sha256";
         assert!(compare_versions(v, v));
+    }
+
+    #[test]
+    fn test_compare_identical_garbage_is_mismatch() {
+        for v in ["?????", "[!!] timeout", "\u{fffd}\u{fffd}", "a//b", "no version"] {
+            assert!(!compare_versions(v, v), "{v:?} must not count as a match");
+        }
     }
 
     #[test]
