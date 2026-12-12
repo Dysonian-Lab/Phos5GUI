@@ -67,6 +67,8 @@ fn resolve_log_dir() -> (PathBuf, &'static str) {
     if let Ok(dir) = std::env::var("PHOSPHOR_LOG_DIR") {
         if !dir.is_empty() {
             let dir = PathBuf::from(dir);
+            // macOS/Linux: the directory need not exist yet.
+            #[cfg(unix)]
             let _ = std::fs::create_dir_all(&dir);
             return (dir, "PHOSPHOR_LOG_DIR");
         }
@@ -92,7 +94,9 @@ fn resolve_log_dir() -> (PathBuf, &'static str) {
         }
     }
 
-    // Read-only install (Nix store) started without PHOSPHOR_LOG_DIR.
+    // macOS/Linux, read-only install (e.g. /usr/bin, Nix store) started
+    // without PHOSPHOR_LOG_DIR.
+    #[cfg(unix)]
     if let Some(state) = state_dir() {
         let candidate = state.join("phos5gui").join("logs");
         if std::fs::create_dir_all(&candidate).is_ok() {
@@ -108,6 +112,7 @@ fn resolve_log_dir() -> (PathBuf, &'static str) {
 /// An XDG base directory: `$<var>` if it is an absolute path, else
 /// `$HOME/<fallback>`. An empty or relative value is ignored, as the XDG Base
 /// Directory spec requires.
+#[cfg_attr(not(unix), allow(dead_code))]
 fn xdg_dir(var: &str, fallback: &[&str]) -> Option<PathBuf> {
     std::env::var_os(var)
         .map(PathBuf::from)
@@ -120,7 +125,8 @@ fn xdg_dir(var: &str, fallback: &[&str]) -> Option<PathBuf> {
         })
 }
 
-/// `$XDG_STATE_HOME`, else `~/.local/state`.
+/// `$XDG_STATE_HOME`, else `~/.local/state`. Used on macOS/Linux only.
+#[cfg_attr(not(unix), allow(dead_code))]
 pub fn state_dir() -> Option<PathBuf> {
     xdg_dir("XDG_STATE_HOME", &[".local", "state"])
 }
@@ -161,11 +167,15 @@ fn find_client_binary() -> Option<PathBuf> {
             candidates.push(parent.join(exe_name));
         }
     }
-    // Then PATH, as the spawn itself would.
+    // Windows: unchanged, the working directory.
+    #[cfg(windows)]
+    candidates.push(PathBuf::from(exe_name));
+    // macOS/Linux: then PATH, as the spawn itself would.
+    #[cfg(unix)]
     if let Some(path) = std::env::var_os("PATH") {
         candidates.extend(std::env::split_paths(&path).map(|d| d.join(exe_name)));
     }
-    candidates.into_iter().find(|p| p.is_file())
+    candidates.into_iter().find(|p| p.is_file() || p.exists())
 }
 
 /// Create the session log and write the environment header.

@@ -2587,8 +2587,9 @@ dump             Dump MIFARE Classic tag to binary file\n";
 }
 
 pub fn get_dumps_dir() -> std::path::PathBuf {
-    // Installs where the executable's directory is read-only (Nix store,
-    // /usr/bin) name a writable dumps directory here.
+    // macOS/Linux installs where the executable's directory is read-only
+    // (/usr/bin, Nix store) name a writable dumps directory here.
+    #[cfg(unix)]
     if let Some(dir) = std::env::var_os("PHOSPHOR_DUMPS_DIR") {
         let dumps_dir = std::path::PathBuf::from(dir);
         let _ = std::fs::create_dir_all(&dumps_dir);
@@ -2599,9 +2600,12 @@ pub fn get_dumps_dir() -> std::path::PathBuf {
         .and_then(|p| p.parent().map(|p| p.to_path_buf()))
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from(".")));
     let dumps_dir = base_dir.join("dumps");
-    if std::fs::create_dir_all(&dumps_dir).is_err() {
-        // Read-only install started without PHOSPHOR_DUMPS_DIR (a macOS .app
-        // from Finder): the spawn's working directory must exist.
+    let created = std::fs::create_dir_all(&dumps_dir).is_ok();
+    // macOS/Linux, read-only install started without PHOSPHOR_DUMPS_DIR (a
+    // macOS .app from Finder): the spawn's working directory must exist.
+    // Windows keeps `<exe dir>/dumps` as before.
+    #[cfg(unix)]
+    if !created {
         let fallback = crate::logging::state_dir()
             .unwrap_or_else(std::env::temp_dir)
             .join("phos5gui")
@@ -2609,5 +2613,6 @@ pub fn get_dumps_dir() -> std::path::PathBuf {
         let _ = std::fs::create_dir_all(&fallback);
         return fallback;
     }
+    let _ = created;
     std::fs::canonicalize(&dumps_dir).unwrap_or(dumps_dir)
 }

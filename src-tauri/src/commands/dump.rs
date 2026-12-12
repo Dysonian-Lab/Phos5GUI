@@ -77,8 +77,12 @@ pub struct DumpFileEntry {
 /// Order: executable dir first (where PM3 writes dumps in portable builds),
 /// then `.proxmark3/` (PM3's own config/data dir).
 fn dump_search_dirs(app: &AppHandle) -> Vec<PathBuf> {
-    // Where the client is started and so writes its dumps.
-    let mut dirs = vec![crate::pm3::connection::get_dumps_dir()];
+    let mut dirs = Vec::new();
+    // macOS/Linux: where the client is started and so writes its dumps, which
+    // may be outside the executable's directory ($PHOSPHOR_DUMPS_DIR or the
+    // XDG state directory). On Windows that is `<exe dir>/dumps` as before.
+    #[cfg(unix)]
+    dirs.push(crate::pm3::connection::get_dumps_dir());
 
     if let Ok(exe_path) = std::env::current_exe() {
         if let Some(parent) = exe_path.parent() {
