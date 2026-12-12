@@ -77,7 +77,8 @@ pub struct DumpFileEntry {
 /// Order: executable dir first (where PM3 writes dumps in portable builds),
 /// then `.proxmark3/` (PM3's own config/data dir).
 fn dump_search_dirs(app: &AppHandle) -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
+    // Where the client is started and so writes its dumps.
+    let mut dirs = vec![crate::pm3::connection::get_dumps_dir()];
 
     if let Ok(exe_path) = std::env::current_exe() {
         if let Some(parent) = exe_path.parent() {
