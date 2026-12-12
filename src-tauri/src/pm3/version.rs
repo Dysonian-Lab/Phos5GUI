@@ -98,6 +98,14 @@ pub fn compare_versions(client_ver: &str, os_ver: &str) -> bool {
         return false;
     }
 
+    // The same version string on both sides is the same build, even when it
+    // carries neither a commit hash nor a vX.Y version - e.g. a client and
+    // firmware built together from a source tarball, which report
+    // "Iceman/master/release (no_git)".
+    if client_ver.trim() == os_ver.trim() {
+        return true;
+    }
+
     // Primary: compare commit hashes
     let client_commit = extract_commit_hash(client_ver);
     let os_commit = extract_commit_hash(os_ver);
@@ -299,6 +307,13 @@ mod tests {
             "Iceman/master/v4.20728",
             "Iceman/master/v4.20725"
         ));
+    }
+
+    #[test]
+    fn test_compare_identical_without_version() {
+        // Client and firmware built together from a source tarball.
+        let v = "Iceman/master/release (no_git)-suspect  no sha256";
+        assert!(compare_versions(v, v));
     }
 
     #[test]

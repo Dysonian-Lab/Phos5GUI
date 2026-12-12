@@ -7,6 +7,26 @@ export type VersionMatchStatus =
   | { ClientOutdated: { device_ver: number; client_ver: number } }
   | { ProbeFailed: { reason: string } };
 
+/**
+ * The Rust enum is serialized adjacently tagged
+ * (`#[serde(tag = "status", content = "detail")]`), so `evaluate_version_match`
+ * returns e.g. `{"status":"Matched"}` or
+ * `{"status":"ClientOutdated","detail":{...}}`. Convert that to the shape the
+ * UI checks for (`'Matched'` or `{ ClientOutdated: {...} }`).
+ */
+export function toVersionMatchStatus(raw: unknown): VersionMatchStatus {
+  if (raw === 'Matched') return 'Matched';
+  if (raw && typeof raw === 'object' && 'status' in raw) {
+    const { status, detail } = raw as { status: string; detail?: unknown };
+    if (status === 'Matched') return 'Matched';
+    if (status === 'DeviceOutdated' || status === 'ClientOutdated' || status === 'ProbeFailed') {
+      return { [status]: detail } as VersionMatchStatus;
+    }
+    return { ProbeFailed: { reason: `Unknown version status: ${status}` } };
+  }
+  return raw as VersionMatchStatus;
+}
+
 export interface VersionMismatchModalProps {
   status: VersionMatchStatus | null;
   isOpen: boolean;

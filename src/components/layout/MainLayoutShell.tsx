@@ -60,7 +60,9 @@ export function MainLayoutShell() {
   }, [wizard.detect, wizard.isLoading, wizard.context.port, wizard.context.errorMessage]);
 
   // Determine whether the connected device is a PM5.
-  const isPm5 = wizard.context.model ? String(wizard.context.model).toUpperCase().includes('PM5') : false;
+  // The client reports the model as "Proxmark5", which does not contain "PM5".
+  const modelUpper = wizard.context.model ? String(wizard.context.model).toUpperCase() : '';
+  const isPm5 = modelUpper.includes('PM5') || modelUpper.includes('PROXMARK5');
 
   // Derive PM5 feature gating from the version-match status.
   const featureSet: UiFeatureSet = useMemo(
