@@ -207,15 +207,28 @@ async fn load_fpga_bitstream(app: &AppHandle, port: &str) -> String {
                     .find(|l| !l.trim().is_empty())
                     .unwrap_or("")
                     .to_string();
-                // The command exists but failed: don't retry with the old name.
-                if out.contains(marker) || out.contains("FPGA upgrade") {
+                // Only a client that does not know the command at all may be
+                // retried with the old name. Any output that mentions the FPGA
+                // means the command ran, so a write may have started: never
+                // start a second write.
+                if may_have_written_fpga(&out) {
                     break;
                 }
             }
-            Err(e) => last = e.to_string(),
+            // Timed out or killed: the write may have started. Don't retry.
+            Err(e) => {
+                last = e.to_string();
+                break;
+            }
         }
     }
     format!("FPGA image write did not report success ({last}). Verification will confirm FPGA state.")
+}
+
+/// True unless the client's output shows it did not know the FPGA command at
+/// all (an unknown command only prints the command table, which names no FPGA).
+fn may_have_written_fpga(out: &str) -> bool {
+    out.to_ascii_lowercase().contains("fpga")
 }
 
 async fn verify_pm5_state(app: &AppHandle, port: &str, variant: &str) -> Result<String, AppError> {
@@ -302,5 +315,21 @@ async fn verify_pm5_state(app: &AppHandle, port: &str, variant: &str) -> Result<
             if bwm_ok { "OK" } else { "NOT READY" },
             bwm_detail
         )))
+    }
+}
+
+#[cfg(test)]
+mod fpga_fallback_tests {
+    use super::may_have_written_fpga;
+
+    #[test]
+    fn fpga_fallback_only_for_unknown_command() {
+        // Old client, `pm5` unknown: only the top-level command table.
+        assert!(!may_have_written_fpga(
+            "[=] help             This help\n[=] hw               { Hardware commands... }\n"
+        ));
+        // A client that ran the command and failed: no second write.
+        assert!(may_have_written_fpga("[=] FPGA upgrade: sending 4096 bytes\n[!!] Error\n"));
+        assert!(may_have_written_fpga("[!] fpga image hash mismatch\n"));
     }
 }

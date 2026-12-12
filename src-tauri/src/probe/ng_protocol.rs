@@ -141,18 +141,19 @@ pub struct NgResponse {
 }
 
 // ---------------------------------------------------------------------------
-// CRC16 (CCITT-FALSE, poly 0x1021, init 0xFFFF)
+// CRC16 (CRC-14443-A: reflected poly 0x8408, init 0x6363), as used by the
+// Proxmark3 client and firmware for NG frames (common/crc16.c, CRC_14443_A).
 // ---------------------------------------------------------------------------
 
 fn crc16(data: &[u8]) -> u16 {
-    let mut crc: u16 = 0xFFFF;
+    let mut crc: u16 = 0x6363;
     for &byte in data {
-        crc ^= (byte as u16) << 8;
+        crc ^= byte as u16;
         for _ in 0..8 {
-            if crc & 0x8000 != 0 {
-                crc = (crc << 1) ^ 0x1021;
+            if crc & 0x0001 != 0 {
+                crc = (crc >> 1) ^ 0x8408;
             } else {
-                crc <<= 1;
+                crc >>= 1;
             }
         }
     }
@@ -177,7 +178,9 @@ pub fn build_ng_frame(cmd: u16, payload: &[u8]) -> Vec<u8> {
     frame.extend_from_slice(payload);
 
     let crc = crc16(&frame[..COMMAND_PREAMBLE_LEN + payload.len()]);
-    frame.extend_from_slice(&crc.to_le_bytes());
+    // The firmware compares `(first << 8) + second` (first = CRC low byte)
+    // with the little-endian postamble u16, so the CRC goes high byte first.
+    frame.extend_from_slice(&crc.to_be_bytes());
     frame
 }
 
@@ -213,10 +216,13 @@ pub fn read_ng_response(port: &mut dyn SerialPort) -> Result<NgResponse, AppErro
     port.read_exact(&mut post).map_err(|e| {
         AppError::CommandFailed(format!("Failed to read NG response postamble: {e}"))
     })?;
-    let crc = u16::from_le_bytes([post[0], post[1]]);
+    // Over USB the firmware sends the postamble magic instead of a CRC;
+    // a real CRC is sent high byte first (see build_ng_frame).
+    let postamble = u16::from_le_bytes([post[0], post[1]]);
+    let crc = u16::from_be_bytes([post[0], post[1]]);
 
     let expected_crc = crc16(&[&pre[..], &data].concat());
-    if crc != POSTAMBLE_MAGIC && crc != expected_crc {
+    if postamble != POSTAMBLE_MAGIC && crc != expected_crc {
         return Err(AppError::CommandFailed(format!(
             "NG response CRC mismatch: got 0x{crc:04X}, expected 0x{expected_crc:04X}"
         )));
@@ -483,6 +489,21 @@ pub async fn query_factory_info_raw(port: &str, baudrate: u32) -> Result<Vec<u8>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn crc16_is_crc_14443_a() {
+        // Standard check value of CRC-16/ISO-IEC-14443-3-A.
+        assert_eq!(crc16(b"123456789"), 0xBF05);
+    }
+
+    #[test]
+    fn ping_frame_matches_firmware_capture() {
+        // CMD_PING with payload 0..32, accepted by a PM5 (echo verified on hardware).
+        let payload: Vec<u8> = (0..32u8).collect();
+        let frame = build_ng_frame(CMD_PING, &payload);
+        assert_eq!(&frame[..8], &[0x50, 0x4d, 0x33, 0x61, 0x20, 0x80, 0x09, 0x01]);
+        assert_eq!(&frame[frame.len() - 2..], &[0x19, 0x83]);
+    }
 
     #[test]
     fn port_serial_lock_is_keyed_per_port() {

@@ -55,37 +55,9 @@ pub fn parse_factory_info(raw: &[u8]) -> Option<FactoryInfo> {
     })
 }
 
-/// Decode an antenna status payload.
-///
-/// Expected raw layout (little-endian, minimum 9 bytes):
-/// - bytes 0..4:  lf_frequency_hz as u32 LE
-/// - bytes 4..6:  lf_voltage_mv as u16 LE
-/// - bytes 6..8:  hf_voltage_mv as u16 LE
-/// - byte 8:      tuning_active flag (0 = inactive, non-zero = active)
-///
-/// Returns `None` if the payload is smaller than the required size.
-pub fn parse_antenna_status(raw_bytes: &[u8]) -> Option<AntennaStatus> {
-    if raw_bytes.len() < 9 {
-        return None;
-    }
-
-    let lf_frequency_hz =
-        u32::from_le_bytes([raw_bytes[0], raw_bytes[1], raw_bytes[2], raw_bytes[3]]);
-    let lf_voltage_mv = u16::from_le_bytes([raw_bytes[4], raw_bytes[5]]);
-    let hf_voltage_mv = u16::from_le_bytes([raw_bytes[6], raw_bytes[7]]);
-    let tuning_active = raw_bytes[8] != 0;
-
-    Some(AntennaStatus {
-        lf_frequency_hz,
-        lf_voltage_mv,
-        hf_voltage_mv,
-        tuning_active,
-    })
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{parse_antenna_status, parse_factory_info, AntennaStatus, FactoryInfo};
+    use super::{parse_factory_info, FactoryInfo};
 
     #[test]
     fn test_parse_factory_info_valid_payload() {
@@ -111,56 +83,5 @@ mod tests {
         assert!(parse_factory_info(&[0xFF; 256]).is_none());
         assert!(parse_factory_info(&[0x00; 256]).is_none());
         assert!(parse_factory_info(&[0x01; 50]).is_none());
-    }
-
-    #[test]
-    fn test_parse_antenna_status_valid_payload() {
-        // lf_frequency_hz=135600 (0x00021210), lf_voltage_mv=3300 (0x0CE4),
-        // hf_voltage_mv=5000 (0x1388), tuning_active=1
-        let raw = [
-            0xB0, 0x11, 0x02, 0x00, // lf_frequency_hz LE = 135600
-            0xE4, 0x0C, // lf_voltage_mv LE = 3300
-            0x88, 0x13, // hf_voltage_mv LE = 5000
-            0x01, // tuning_active
-        ];
-
-        let status = parse_antenna_status(&raw).expect("expected valid antenna status");
-        assert_eq!(
-            status,
-            AntennaStatus {
-                lf_frequency_hz: 135_600,
-                lf_voltage_mv: 3300,
-                hf_voltage_mv: 5000,
-                tuning_active: true,
-            }
-        );
-    }
-
-    #[test]
-    fn test_parse_antenna_status_tuning_inactive() {
-        let raw = [
-            0x00, 0x00, 0x00, 0x00, // lf_frequency_hz = 0
-            0x00, 0x00, // lf_voltage_mv = 0
-            0x00, 0x00, // hf_voltage_mv = 0
-            0x00, // tuning_active = false
-        ];
-
-        let status = parse_antenna_status(&raw).expect("expected valid antenna status");
-        assert_eq!(
-            status,
-            AntennaStatus {
-                lf_frequency_hz: 0,
-                lf_voltage_mv: 0,
-                hf_voltage_mv: 0,
-                tuning_active: false,
-            }
-        );
-    }
-
-    #[test]
-    fn test_parse_antenna_status_short_payload_returns_none() {
-        assert!(parse_antenna_status(&[]).is_none());
-        assert!(parse_antenna_status(&[0u8; 8]).is_none());
-        assert!(parse_antenna_status(&[0u8; 5]).is_none());
     }
 }

@@ -723,6 +723,10 @@ fn is_long_running(cmd: &str) -> bool {
         "hf mfdes bruteaid",
         "hf mfdes bruteisofid",
         "hf mfdes brutedamslot",
+        // Writing the PM5 FPGA flash can outlast the 30s default, and a
+        // timeout would kill the client mid-write.
+        "pm5 fpga upgrade",
+        "hw fpga config",
     ];
     LONG.iter().any(|l| {
         // Require the match to end at a boundary so "lf t55xx chk" does not
@@ -2563,6 +2567,8 @@ dump             Dump MIFARE Classic tag to binary file\n";
             // same command with a 3600s budget.
             "hf mf autopwn",
             "hf mf autopwn -f default",
+            "pm5 fpga upgrade -f fpga_pm5",
+            "hw fpga config -f fpga_pm5",
         ] {
             assert!(is_long_running(cmd), "{} should use the long timeout", cmd);
         }
