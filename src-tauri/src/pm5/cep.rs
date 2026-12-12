@@ -1,38 +1,31 @@
 use serde::{Deserialize, Serialize};
 
-/// CEP (Communication Expansion Port) status reported by CMD_CEP_STATUS (0x0185).
+use crate::pm5::bwm::BWM_BATTERY_INFO_LEN;
+
+/// CEP (Flipper Zero port) status as shown in the UI.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CepStatus {
+    /// CEP handshake complete and SPI transport live.
     pub connected: bool,
-    pub baudrate: u32,
-    pub rx_count: u32,
-    pub tx_count: u32,
+    /// Firmware version string reported alongside the CEP state.
+    pub fw_version: String,
 }
 
-/// Decode a CEP status payload.
-///
-/// Expected raw layout (little-endian, minimum 13 bytes):
-/// - byte 0:      connected flag (0 = disconnected, non-zero = connected)
-/// - bytes 1..5:  baudrate as u32 LE
-/// - bytes 5..9:  rx_count as u32 LE
-/// - bytes 9..13: tx_count as u32 LE
-///
-/// Returns `None` if the payload is smaller than the required size.
+/// Decode the CMD_CEP_STATUS reply, a packed `cep_status_t`:
+/// `u8 cep_active`, `bwm_battery_info_t battery` (19 bytes),
+/// `char fw_version[24]` (NUL-terminated, may be truncated).
 pub fn parse_cep_status(raw_bytes: &[u8]) -> Option<CepStatus> {
-    if raw_bytes.len() < 13 {
+    let fw_start = 1 + BWM_BATTERY_INFO_LEN;
+    if raw_bytes.len() < fw_start {
         return None;
     }
-
     let connected = raw_bytes[0] != 0;
-    let baudrate = u32::from_le_bytes([raw_bytes[1], raw_bytes[2], raw_bytes[3], raw_bytes[4]]);
-    let rx_count = u32::from_le_bytes([raw_bytes[5], raw_bytes[6], raw_bytes[7], raw_bytes[8]]);
-    let tx_count = u32::from_le_bytes([raw_bytes[9], raw_bytes[10], raw_bytes[11], raw_bytes[12]]);
-
+    let fw = &raw_bytes[fw_start..raw_bytes.len().min(fw_start + 24)];
+    let end = fw.iter().position(|&b| b == 0).unwrap_or(fw.len());
+    let fw_version = String::from_utf8_lossy(&fw[..end]).trim().to_string();
     Some(CepStatus {
         connected,
-        baudrate,
-        rx_count,
-        tx_count,
+        fw_version,
     })
 }
 
@@ -42,30 +35,21 @@ mod tests {
 
     #[test]
     fn test_parse_cep_status_valid_payload() {
-        // connected=1, baudrate=115200 (0x0001C200), rx_count=42, tx_count=7
-        let raw = [
-            0x01, // connected
-            0x00, 0xC2, 0x01, 0x00, // baudrate LE
-            0x2A, 0x00, 0x00, 0x00, // rx_count LE
-            0x07, 0x00, 0x00, 0x00, // tx_count LE
-        ];
-
-        let status = parse_cep_status(&raw).expect("expected valid CEP status");
+        let mut raw = vec![0u8; 1 + 19 + 24];
+        raw[0] = 1;
+        raw[20..26].copy_from_slice(b"v4.123");
         assert_eq!(
-            status,
-            CepStatus {
+            parse_cep_status(&raw),
+            Some(CepStatus {
                 connected: true,
-                baudrate: 115_200,
-                rx_count: 42,
-                tx_count: 7,
-            }
+                fw_version: "v4.123".into(),
+            })
         );
     }
 
     #[test]
     fn test_parse_cep_status_short_payload_returns_none() {
         assert!(parse_cep_status(&[]).is_none());
-        assert!(parse_cep_status(&[0x01, 0x00, 0xC2, 0x01]).is_none());
-        assert!(parse_cep_status(&[0u8; 12]).is_none());
+        assert!(parse_cep_status(&[0u8; 19]).is_none());
     }
 }

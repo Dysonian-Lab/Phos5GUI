@@ -8,7 +8,6 @@ use tokio::time::sleep;
 use crate::error::AppError;
 use crate::flasher::client_flasher;
 use crate::pm5::bwm::parse_battery_status;
-use crate::pm5::fpga::parse_fpga_status;
 use crate::probe::ng_protocol;
 
 #[derive(Debug, Clone, Serialize)]
@@ -149,7 +148,7 @@ pub async fn pm5_provision(app: &AppHandle, port: &str, variant: &str) -> Result
 
     // Stage 4: Verification
     emit(app, "verify", 85, "[4/4] Verifying BWM & FPGA");
-    let verification = verify_pm5_state(port).await?;
+    let verification = verify_pm5_state(app, port, &variant).await?;
     emit(app, "verify", 100, verification.clone());
 
     Ok(verification)
@@ -184,73 +183,42 @@ async fn flash_mcu(
     }
 }
 
-/// Locate a PM5 FPGA bitstream shipped alongside the firmware.
-fn find_fpga_bitstream(app: &AppHandle) -> Option<PathBuf> {
-    let mut dirs: Vec<PathBuf> = Vec::new();
-    if let Ok(res) = app.path().resource_dir() {
-        dirs.push(res.join("firmware").join("pm5").join("bwm"));
-        dirs.push(res.join("firmware").join("pm5"));
-        dirs.push(res.join("firmware"));
-    }
-    let names = ["fpga_bitstream.bin", "fpga.bin", "bitstream.bin"];
-    for dir in dirs {
-        for name in names {
-            let candidate = dir.join(name);
-            if candidate.is_file() {
-                return Some(candidate);
-            }
-        }
-    }
-    None
-}
-
-/// Load the FPGA bitstream via the concrete CMD_FPGA_BITSTREAM_LOAD NG frame
-/// (Plan Section 8.1 / 12) instead of guessing client CLI strings.
+/// Write the FPGA image to the PM5's FPGA flash through the client, which runs
+/// the firmware's CMD_FPGA_BITSTREAM_CONFIG_START/WRITE/FINISH sequence in
+/// chunks and checks the image's SHA-512. `fpga_pm5` is the image in the
+/// client's resources, built from the same source as the firmware.
+/// Current clients call this `pm5 fpga upgrade`; older ones `hw fpga config`.
 async fn load_fpga_bitstream(app: &AppHandle, port: &str) -> String {
-    match find_fpga_bitstream(app) {
-        Some(path) => {
-            let bytes = match std::fs::read(&path) {
-                Ok(b) => b,
-                Err(e) => {
-                    return format!(
-                        "FPGA bitstream load skipped: failed to read {}: {e}",
-                        path.display()
-                    );
+    let attempts = [
+        ("pm5 fpga upgrade -f fpga_pm5", "FPGA firmware upgrade"),
+        ("hw fpga config -f fpga_pm5", "FPGA configuration"),
+    ];
+    let mut last = String::new();
+    for (cmd, marker) in attempts {
+        emit(app, "fpga", 70, format!("Writing FPGA image via `{cmd}`"));
+        match crate::pm3::connection::run_command(app, port, cmd).await {
+            Ok(out) => {
+                if out.lines().any(|l| l.contains(marker) && l.contains("successful")) {
+                    return "FPGA image written.".to_string();
                 }
-            };
-            emit(
-                app,
-                "fpga",
-                70,
-                format!(
-                    "Loading FPGA bitstream ({} bytes) via CMD_FPGA_BITSTREAM_LOAD",
-                    bytes.len()
-                ),
-            );
-            match ng_protocol::load_fpga_bitstream_raw(port, 115200, &bytes).await {
-                Ok(_) => format!(
-                    "FPGA bitstream loaded via NG frame ({} bytes).",
-                    bytes.len()
-                ),
-                Err(e) => format!(
-                    "FPGA bitstream load failed: {e}. Verification will confirm FPGA state."
-                ),
+                last = out
+                    .lines()
+                    .rev()
+                    .find(|l| !l.trim().is_empty())
+                    .unwrap_or("")
+                    .to_string();
+                // The command exists but failed: don't retry with the old name.
+                if out.contains(marker) || out.contains("FPGA upgrade") {
+                    break;
+                }
             }
-        }
-        None => {
-            emit(
-                app,
-                "fpga",
-                70,
-                "No FPGA bitstream file found in the firmware directory.",
-            );
-            "FPGA bitstream load skipped: no bitstream file found. Verification will confirm FPGA state."
-                .to_string()
+            Err(e) => last = e.to_string(),
         }
     }
+    format!("FPGA image write did not report success ({last}). Verification will confirm FPGA state.")
 }
 
-async fn verify_pm5_state(port: &str) -> Result<String, AppError> {
+async fn verify_pm5_state(app: &AppHandle, port: &str, variant: &str) -> Result<String, AppError> {
     // Allow a longer settle time after flash/bitstream operations.
     // PM5 BWM needs time for battery management circuit to initialize.
     sleep(Duration::from_secs(6)).await;
@@ -260,25 +228,22 @@ async fn verify_pm5_state(port: &str) -> Result<String, AppError> {
     let mut bwm_ok = false;
     let mut bwm_detail = "unknown".to_string();
 
-    // Verify FPGA status (bitstream loaded)
+    // Verify the FPGA: `hw version` prints its usercode and marks it
+    // "outdated" when it does not match the client's image.
     for attempt in 1..=3 {
-        match ng_protocol::query_fpga_status_raw(port, 115200).await {
-            Ok(raw) => {
-                if let Some(status) = parse_fpga_status(&raw) {
-                    fpga_ok = status.bitstream_loaded;
-                    fpga_detail = format!(
-                        "bitstream_loaded={}, version='{}'",
-                        status.bitstream_loaded, status.fpga_version
-                    );
+        match crate::pm3::connection::run_command(app, port, "hw version").await {
+            Ok(out) => match out.lines().find(|l| l.contains("Usercode...")) {
+                Some(line) => {
+                    fpga_detail = line.trim().to_string();
+                    fpga_ok = line.contains("0x") && !line.contains("outdated");
                     if fpga_ok {
                         break;
                     }
-                } else {
-                    fpga_detail = format!("unparseable payload ({} bytes)", raw.len());
                 }
-            }
+                None => fpga_detail = "no FPGA usercode in `hw version`".to_string(),
+            },
             Err(e) => {
-                fpga_detail = format!("query failed (attempt {attempt}/3): {e}");
+                fpga_detail = format!("`hw version` failed (attempt {attempt}/3): {e}");
             }
         }
         if attempt < 3 {
@@ -286,8 +251,17 @@ async fn verify_pm5_state(port: &str) -> Result<String, AppError> {
         }
     }
 
+    // The standard variant has no BWM, so there is no battery to check.
+    if variant != "bwm" {
+        bwm_ok = true;
+        bwm_detail = "not fitted (standard variant)".to_string();
+    }
+
     // Verify BWM telemetry operational
     for attempt in 1..=3 {
+        if bwm_ok {
+            break;
+        }
         match ng_protocol::query_bwm_battery_raw(port, 115200).await {
             Ok(raw) => {
                 if let Some(status) = parse_battery_status(&raw) {
