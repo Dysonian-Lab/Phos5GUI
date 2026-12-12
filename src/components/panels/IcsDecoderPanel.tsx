@@ -28,6 +28,9 @@ export function IcsDecoderPanel() {
   const [card, setCard] = useState<Card | null>(null);
   const [notice, setNotice] = useState('');
   const [icsFileStatus, setIcsFileStatus] = useState('');
+  const [nikolaMode, setNikolaMode] = useState(false);
+  const [showDiag, setShowDiag] = useState(false);
+  const [showBrute, setShowBrute] = useState(false);
 
   // Target provisioning state
   const [targetStatus, setTargetStatus] = useState('No target checked');
@@ -52,15 +55,35 @@ export function IcsDecoderPanel() {
   const [customKey, setCustomKey] = useState('');
   const [diagBanner, setDiagBanner] = useState("Click 'Fetch Telemetry' to analyze reader signal health.");
   const [fetchingTelemetry, setFetchingTelemetry] = useState(false);
+  const extractField = (value: bigint, total: number, start: number, len: number): bigint =>
+    (value >> BigInt(total - start - len)) & ((1n << BigInt(len)) - 1n);
+  function decodeNikolaRecord(rawBits: string, bitCount: number): { fc: string; cn: string; blk7: string } | null {
+    if (bitCount !== 26 && bitCount !== 34) return null;
+    const bits = rawBits.trim();
+    if (!/^[01]+$/.test(bits) || bits.length < bitCount) return null;
+    if (bits.length > bitCount && !/^0*$/.test(bits.slice(0, -bitCount))) return null;
+    const raw = BigInt('0b' + bits.slice(-bitCount));
+    if (raw === 0n) return null;
+    let fc: bigint;
+    let cn: bigint;
+    switch (bitCount) {
+      case 26: fc = extractField(raw, 26, 1, 8);   cn = extractField(raw, 26, 9, 16);  break;
+      case 34: fc = extractField(raw, 34, 1, 16);  cn = extractField(raw, 34, 17, 16); break;
+      default: return null;
+    }
+    const blk7 = ((1n << BigInt(bitCount)) | raw).toString(16).toUpperCase().padStart(16, '0');
+    return { fc: fc.toString(), cn: cn.toString(), blk7 };
+  }
   const runRd = async () => {
     if (!port) { setNotice('No port connected'); return; }
     setLoading(true);
     setNotice('');
     try {
-      const res = await invoke<string>('run_raw_command', { port, command: 'hw pm5 icsd rd' });
+      const res = await invoke<string>('run_raw_command', { port, command: 'pm5 icsd rd -b' });
       const m = res.match(/\$A_CARD_START\$([\s\S]*?)\$A_CARD_STOP\$/);
       if (!m) {
-        if (res.includes('??')) setNotice('No card staged in reader buffer');
+        if (nikolaMode) setNotice('Swipe Card — present the SE/SEOS card to the Nikola until it beeps.');
+        else if (res.includes('??')) setNotice('No card staged in reader buffer');
         else setNotice('No card block returned');
         setCard(null);
         return;
@@ -71,16 +94,54 @@ export function IcsDecoderPanel() {
         const mm = body.match(r);
         return mm ? mm[1].trim() : '';
       };
-      const rawBits = get('wiedata') || get('Bits');
-      const bitCount = get('Bit');
-      const fc = get('FC');
-      const cn = get('ID');
+      let rawBits = get('wiedata') || get('Bits');
+      let bitCount = get('Bit');
+      let fc = get('FC');
+      let cn = get('ID');
       const hex = get('Hex');
-      const blk7 = get('Blk7');
+      let blk7 = get('Blk7');
+      if (nikolaMode && (!rawBits || !bitCount)) {
+        const blk7Hex = blk7.trim();
+        if (/^[0-9a-fA-F]{16}$/.test(blk7Hex)) {
+          const blk7Val = BigInt('0x' + blk7Hex);
+          if (blk7Val !== 0n) {
+            const derivedBitCount = blk7Val.toString(2).length - 1;
+            if (derivedBitCount === 26 || derivedBitCount === 34) {
+              const rawVal = blk7Val & ((1n << BigInt(derivedBitCount)) - 1n);
+              if (rawVal !== 0n) {
+                fc = extractField(rawVal, derivedBitCount, 1, derivedBitCount === 26 ? 8 : 16).toString();
+                cn = extractField(rawVal, derivedBitCount, derivedBitCount === 26 ? 9 : 17, 16).toString();
+                blk7 = blk7Val.toString(16).toUpperCase().padStart(16, '0');
+                rawBits = rawVal.toString(2).padStart(derivedBitCount, '0');
+                bitCount = String(derivedBitCount);
+                setNotice('Card decoded. Detach the Nikola decoder from the CEP port before detecting the target and writing.');
+              }
+            }
+          }
+        }
+      }
       if (rawBits === '??' || !bitCount) {
-        setNotice('No card staged in reader buffer');
+        setNotice(nikolaMode && rawBits && rawBits !== '??'
+          ? 'Card data incomplete or unsupported (missing Bit#). The Nikola only supports 26-bit and 34-bit cards — detach, re-plug, or use the DIY decoder.'
+          : 'No card staged in reader buffer');
         setCard(null);
       } else {
+        if (nikolaMode && (fc === '' || cn === '' || blk7 === '')) {
+          const decoded = decodeNikolaRecord(rawBits, parseInt(bitCount, 10));
+          if (decoded) {
+            fc = decoded.fc;
+            cn = decoded.cn;
+            blk7 = decoded.blk7;
+            setNotice('Card decoded. Detach the Nikola decoder from the CEP port before detecting the target and writing.');
+          } else {
+            const bits = parseInt(bitCount, 10);
+            setNotice(bits > 34
+              ? 'Card data incomplete. The Nikola cannot read this card fully (over 34 bits). Use the DIY decoder.'
+              : 'Card data invalid. Detach the Nikola, plug it back in, and try again, or use the DIY decoder.');
+            setCard(null);
+            return;
+          }
+        }
         setCard({ rawBits, bitCount, fc, cn, hex, blk7 });
       }
     } catch (e: any) {
@@ -98,7 +159,7 @@ export function IcsDecoderPanel() {
     if (c.toUpperCase() === 'STATUS') { runDiag(); return; }
     setLoading(true);
     try {
-      await invoke<string>('run_raw_command', { port, command: `hw pm5 icsd ${c.toLowerCase()}` });
+      await invoke<string>('run_raw_command', { port, command: `pm5 icsd ${c.toLowerCase()}` });
       setNotice('');
     } catch (e: any) {
       setNotice(`Error: ${String(e)}`);
@@ -139,7 +200,7 @@ export function IcsDecoderPanel() {
     setLoading(true);
     setNotice('');
     try {
-      const res = await invoke<string>('run_raw_command', { port, command: 'hw pm5 icsd raw STATUS' });
+      const res = await invoke<string>('run_raw_command', { port, command: 'pm5 icsd raw STATUS' });
       const diag = parseDiagFrame(res);
       if (diag) {
         setDiagTelemetry(diag);
@@ -160,7 +221,7 @@ export function IcsDecoderPanel() {
     setFetchingTelemetry(true);
     setDiagBanner('Fetching telemetry...');
     try {
-      const res = await invoke<string>('run_raw_command', { port, command: 'hw pm5 icsd raw STATUS' });
+      const res = await invoke<string>('run_raw_command', { port, command: 'pm5 icsd raw STATUS' });
       if (!res || res.includes('NO FRAMES') || !res.includes('$FRAME_START$')) {
         setDiagBanner("[!] No signal data captured. Please present a card to the external reader connected to the iCS Decoder first, then click 'Fetch Telemetry'.");
       } else {
@@ -371,6 +432,17 @@ export function IcsDecoderPanel() {
       console.debug('LF detection failed:', e);
     }
 
+    if (!lfFound) {
+      try {
+        const t55Res = await invoke<string>('run_raw_command', { port, command: 'lf t55 detect' });
+        if (t55Res && (t55Res.includes('T55x7') || t55Res.includes('T5577') || t55Res.includes('Chip Type'))) {
+          lfFound = true;
+        }
+      } catch (e) {
+        console.debug('LF T5577 detection failed:', e);
+      }
+    }
+
     // Step 3: Evaluate results
     if (hfFound && lfFound) {
       setTargetStatus('[+] Found both LF and HF tags on antenna');
@@ -454,6 +526,48 @@ export function IcsDecoderPanel() {
     try {
       const res = await invoke<string>('run_raw_command', { port, command: cmd });
       setWriteStatus(`[+] T5577 write result:\n${res}`);
+      if (!res.includes('Done!')) {
+        setWriteStatus(prev => `${prev}\n[-] T5577 write failed: clone did not report Done!.`);
+        return;
+      }
+      let verifyRes = '';
+      try {
+        verifyRes = await invoke<string>('run_raw_command', { port, command: 'lf hid reader' });
+      } catch (e: any) {
+        setWriteStatus(prev => `${prev}\n[-] VERIFY FAILED: read-back failed: ${String(e)}`);
+        return;
+      }
+      const lines = verifyRes.split(/\r?\n/);
+      const formatTag = bitCount === 26 ? '[H10301' : '[H10302';
+      const formatLine = lines.find(l => l.includes(formatTag));
+      const rawMatch = verifyRes.match(/raw:\s*([0-9a-fA-F]+)/);
+      let readFc = '';
+      let readCn = '';
+      if (formatLine) {
+        if (bitCount === 26) {
+          const fcCn = formatLine.match(/FC:\s*(\d+)\s+CN:\s*(\d+)/);
+          if (fcCn) { readFc = fcCn[1]; readCn = fcCn[2]; }
+        } else {
+          const cnMatch = formatLine.match(/CN:\s*(\d+)/);
+          if (cnMatch) { readCn = cnMatch[1]; }
+        }
+      }
+      if (!formatLine || !readCn || (bitCount === 26 && !readFc) || !rawMatch) {
+        setWriteStatus(prev => `${prev}\n[-] VERIFY FAILED: no matching tag/raw data was read back.`);
+        return;
+      }
+      const rawHex = rawMatch[1];
+      const rawVal = BigInt('0x' + rawHex);
+      const rawBitsVal = rawVal & ((1n << BigInt(bitCount)) - 1n);
+      const blk7FromRead = (rawBitsVal | (1n << BigInt(bitCount))).toString(16).toUpperCase().padStart(16, '0');
+      const fcCnMatch = bitCount === 26 ? (readFc === card.fc && readCn === card.cn) : (readCn === card.cn);
+      const blk7Match = blk7FromRead === card.blk7.toUpperCase();
+      const readLabel = bitCount === 26 ? `FC ${readFc} CN ${readCn}` : `CN ${readCn}`;
+      if (fcCnMatch && blk7Match) {
+        setWriteStatus(prev => `${prev}\n[+] VERIFY SUCCESS: read-back ${readLabel} Blk7 ${blk7FromRead}`);
+      } else {
+        setWriteStatus(prev => `${prev}\n[-] VERIFY FAILED: read-back ${readLabel} Blk7 ${blk7FromRead} (expected FC ${card.fc} CN ${card.cn} Blk7 ${card.blk7.toUpperCase()})`);
+      }
     } catch (e: any) {
       setWriteStatus(`[!] T5577 write failed: ${String(e)}`);
       console.error('Write T5577 error:', e);
@@ -490,7 +604,7 @@ export function IcsDecoderPanel() {
     try {
       // Optional hardware logging
       if (port) {
-        try { await invoke<string>('run_raw_command', { port, command: 'hw pm5 icsd brute' }); } catch (e) { console.debug('hw brute log failed', e); }
+        try { await invoke<string>('run_raw_command', { port, command: 'pm5 icsd brute' }); } catch (e) { console.debug('hw brute log failed', e); }
       }
 
       const bits = (card?.rawBits || '').trim();
@@ -602,7 +716,22 @@ export function IcsDecoderPanel() {
         {['Who','RD','STATUS','CLEAR','BITS','BRUTE','HELP'].map(c => (
           <button key={c} onClick={() => runCmd(c)} disabled={loading || !port}>{c}</button>
         ))}
+        <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+          <input
+            type="checkbox"
+            checked={nikolaMode}
+            onChange={e => { setNikolaMode(e.target.checked); setNotice(''); setCard(null); }}
+          />
+          Nikola Decoder {nikolaMode ? 'ON' : 'OFF'}
+        </label>
+        {nikolaMode && <button onClick={() => runRd()} disabled={loading || !port}>ARM</button>}
+        {nikolaMode && <button onClick={() => runRd()} disabled={loading || !port || !!card}>READ</button>}
       </div>
+      {nikolaMode && (
+        <div style={{ opacity: 0.75, fontSize: 12, marginBottom: 8 }}>
+          Nikola mode: records are decoded host-side. The Nikola can only read 26-bit and 34-bit cards fully.
+        </div>
+      )}
 
       {notice && <div style={{ color: 'var(--amber-bright)', marginBottom: 12 }}>{notice}</div>}
 
@@ -643,6 +772,12 @@ export function IcsDecoderPanel() {
 
       {/* Signal Health & Diagnostics Panel */}
       {card && (
+        <div style={{ display: 'flex', gap: 6, marginTop: 12 }}>
+          <button onClick={() => setShowDiag(v => !v)}>{showDiag ? 'Hide Signal Health' : 'Signal Health & Diagnostics'}</button>
+          <button onClick={() => setShowBrute(v => !v)}>{showBrute ? 'Hide BRUTE Solver' : 'BRUTE Solver'}</button>
+        </div>
+      )}
+      {card && showDiag && (
         <div style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 16, maxWidth: 520, marginTop: 16 }}>
           <h4>Signal Health & Diagnostics</h4>
           <div
@@ -858,7 +993,7 @@ export function IcsDecoderPanel() {
       )}
 
       {/* Format Reverse-Engineering (BRUTE Solver) Panel */}
-      {card && (
+      {card && showBrute && (
         <div style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 16, maxWidth: 520, marginTop: 16 }}>
           <h4>Format Reverse-Engineering (BRUTE Solver)</h4>
           <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
