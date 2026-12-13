@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { TerminalPanel } from '../shared/TerminalPanel';
+import { WifiSetupDialog } from './WifiSetupDialog';
+import { BlePairingDialog } from './BlePairingDialog';
 
 export interface BwmBatteryStatus {
   voltage_mv: number;
@@ -23,6 +25,8 @@ export function BwmPanel({ port, canAccessBwm, pollIntervalMs = 5000 }: BwmPanel
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [pollingEnabled, setPollingEnabled] = useState<boolean>(true);
+  const [wifiOpen, setWifiOpen] = useState<boolean>(false);
+  const [pairingOpen, setPairingOpen] = useState<boolean>(false);
   const requestSeq = useRef(0);
 
   const fetchStatus = useCallback(
@@ -127,6 +131,40 @@ export function BwmPanel({ port, canAccessBwm, pollIntervalMs = 5000 }: BwmPanel
           >
             POLL: {pollingEnabled ? 'ON' : 'OFF'}
           </button>
+          <button
+            type="button"
+            onClick={() => setWifiOpen(true)}
+            disabled={!port}
+            style={{
+              background: 'var(--bg-void)',
+              color: 'var(--green-bright)',
+              border: '1px solid var(--green-dim)',
+              fontFamily: 'var(--font-mono)',
+              fontSize: '12px',
+              padding: '4px 10px',
+              cursor: port ? 'pointer' : 'not-allowed',
+              opacity: port ? 1 : 0.6,
+            }}
+          >
+            WI-FI SETUP
+          </button>
+          <button
+            type="button"
+            onClick={() => setPairingOpen(true)}
+            disabled={!port}
+            style={{
+              background: 'var(--bg-void)',
+              color: 'var(--green-bright)',
+              border: '1px solid var(--green-dim)',
+              fontFamily: 'var(--font-mono)',
+              fontSize: '12px',
+              padding: '4px 10px',
+              cursor: port ? 'pointer' : 'not-allowed',
+              opacity: port ? 1 : 0.6,
+            }}
+          >
+            BLE PAIRING
+          </button>
           <span style={{ color: 'var(--green-dim)', fontSize: '11px' }}>
             {port ? `PORT ${port}` : 'NO PORT'} · {pollIntervalMs / 1000}s
           </span>
@@ -226,6 +264,8 @@ export function BwmPanel({ port, canAccessBwm, pollIntervalMs = 5000 }: BwmPanel
           </div>
         )}
       </div>
+      {wifiOpen && <WifiSetupDialog port={port} onClose={() => setWifiOpen(false)} />}
+      {pairingOpen && <BlePairingDialog port={port} onClose={() => setPairingOpen(false)} />}
     </TerminalPanel>
   );
 }

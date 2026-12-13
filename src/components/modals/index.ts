@@ -6,6 +6,7 @@ export type { OutdatedDesktopClientModalProps } from './OutdatedDesktopClientMod
 
 export { VersionMismatchModal } from './VersionMismatchModal';
 export type { VersionMismatchModalProps, VersionMatchStatus } from './VersionMismatchModal';
+export { toVersionMatchStatus } from './VersionMismatchModal';
 
 export { Pm5UpdateModal } from './Pm5UpdateModal';
 export type {
