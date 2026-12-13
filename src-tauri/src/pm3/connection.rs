@@ -30,6 +30,9 @@ pub struct Pm3OutputPayload {
 
 /// Emit raw PM3 output to the frontend terminal panel AND write to debug log.
 pub fn emit_output(app: &AppHandle, text: &str, is_error: bool) {
+    // The client echoes the command line it runs, and `pm5 bwm wifi on` carries a
+    // password: nothing may reach the terminal panel or the log with it.
+    let text = &crate::logging::redact_secrets(text);
     for line in text.lines() {
         let trimmed = line.trim();
         if trimmed.is_empty() {
@@ -275,6 +278,37 @@ pub async fn run_t55xx_memory_command(
     }
 }
 
+/// Whether a command must not reach the client's history and session log.
+///
+/// The client writes every command line to `history.txt` and every command
+/// with its output to its session log in its state directory; `--incognito`
+/// stops both. That matters for:
+/// - `pm5 bwm wifi on`, which carries the Wi-Fi password (`--pwd`);
+/// - `pm5 bwm ble pairing`, which carries the BLE PIN (`-k`);
+/// - `pm5 bwm ble status`, whose output prints the BLE PIN.
+fn needs_incognito(cmd: &str) -> bool {
+    let cmd = cmd.trim_start();
+    cmd.contains("--pwd")
+        || cmd.starts_with("pm5 bwm wifi on")
+        || cmd.starts_with("pm5 bwm ble pairing")
+        || cmd.starts_with("pm5 bwm ble status")
+}
+
+/// The arguments of a one-shot client run, `proxmark3 -p <port> -f -c <cmd>`.
+///
+/// `--incognito` goes first, before `-f`: the client reads its options in
+/// order, and with `-f --incognito` a log file is still created (checked on
+/// hardware). Every one-shot spawn builds its arguments here, so
+/// no path can forget it.
+pub(crate) fn one_shot_args<'a>(port: &'a str, cmd: &'a str) -> Vec<&'a str> {
+    let mut args = Vec::with_capacity(6);
+    if needs_incognito(cmd) {
+        args.push("--incognito");
+    }
+    args.extend(["-p", port, "-f", "-c", cmd]);
+    args
+}
+
 async fn execute_pm3(
     app: &AppHandle,
     port: &str,
@@ -343,7 +377,7 @@ async fn execute_pm3(
         let output_future = app
             .shell()
             .command(scope_name)
-            .args(["-p", port, "-f", "-c", cmd])
+            .args(one_shot_args(port, cmd))
             .current_dir(get_dumps_dir())
             .output();
 
@@ -687,6 +721,19 @@ pub async fn run_command(app: &AppHandle, port: &str, cmd: &str) -> Result<Strin
     } else {
         PM3_COMMAND_TIMEOUT
     };
+    run_command_with_timeout(app, port, cmd, wait).await
+}
+
+/// `run_command` with the caller's own time budget, for commands that
+/// legitimately outlast the default (joining a Wi-Fi network takes ~15 s plus
+/// the DHCP wait). The terminal panel and the session log still get the
+/// command and its output, with secrets redacted by their sinks.
+pub async fn run_command_with_timeout(
+    app: &AppHandle,
+    port: &str,
+    cmd: &str,
+    wait: Duration,
+) -> Result<String, AppError> {
     emit_output(app, &format!("pm3 --> {}", cmd), false);
     match execute_pm3(app, port, cmd, wait, false).await {
         Ok(output) => {
@@ -2034,7 +2081,7 @@ async fn run_binary_direct(
         const CREATE_NO_WINDOW: u32 = 0x08000000;
 
         let mut std_command = std::process::Command::new(&binary_path);
-        std_command.args(&["-p", port, "-f", "-c", cmd]);
+        std_command.args(one_shot_args(port, cmd));
         std_command.creation_flags(CREATE_NO_WINDOW);
         std_command.stdout(std::process::Stdio::piped());
         std_command.stderr(std::process::Stdio::piped());
@@ -2112,7 +2159,7 @@ async fn run_binary_direct(
     #[cfg(not(target_os = "windows"))]
     {
         let mut command = tokio::process::Command::new(&binary_path);
-        command.args(&["-p", port, "-f", "-c", cmd]);
+        command.args(one_shot_args(port, cmd));
         // See the Windows branch above: without this a timed-out PM3 child is
         // orphaned and keeps holding the serial port.
         command.kill_on_drop(true);
@@ -2229,7 +2276,7 @@ async fn try_sidecar_silent(
 
     let dumps_dir = get_dumps_dir();
     let output_future = sidecar
-        .args(["-p", port, "-f", "-c", cmd])
+        .args(one_shot_args(port, cmd))
         .current_dir(&dumps_dir)
         .output();
 
@@ -2313,6 +2360,36 @@ mod tests {
     use super::{acquire_port_lock, enumerated_or_fallback, only_probeable_ports, order_candidates, port_is_valid, wireless_candidate_score};
     use crate::probe::transport;
     use std::time::Duration;
+
+    #[test]
+    fn wifi_bring_up_runs_incognito_and_before_the_f_flag() {
+        let cmd = r#"pm5 bwm wifi on --ssid "Home" --pwd "secret""#;
+        assert_eq!(
+            super::one_shot_args("/dev/cu.usbmodem1", cmd),
+            ["--incognito", "-p", "/dev/cu.usbmodem1", "-f", "-c", cmd]
+        );
+        let args = super::one_shot_args("ble:Proxmark5", cmd);
+        let incognito = args.iter().position(|a| *a == "--incognito").unwrap();
+        let f = args.iter().position(|a| *a == "-f").unwrap();
+        assert!(incognito < f, "with -f first the client still creates a log file");
+    }
+
+    #[test]
+    fn open_network_bring_up_is_incognito_too() {
+        let cmd = r#"pm5 bwm wifi on --ssid "Cafe""#;
+        assert_eq!(super::one_shot_args("tcp:10.0.0.2:18888", cmd)[0], "--incognito");
+    }
+
+    #[test]
+    fn other_commands_keep_their_arguments() {
+        for cmd in ["hw version", "pm5 bwm wifi status", "pm5 bwm wifi off", "pm5 bwm ble forget --all", "hf mf rdbl --blk 0 -k FFFFFFFFFFFF"] {
+            assert_eq!(
+                super::one_shot_args("/dev/cu.usbmodem1", cmd),
+                ["-p", "/dev/cu.usbmodem1", "-f", "-c", cmd]
+            );
+        }
+    }
+
 
     #[test]
     fn port_check_takes_ble_names_and_uuids_only_in_the_known_spelling() {
