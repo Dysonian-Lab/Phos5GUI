@@ -98,6 +98,16 @@ pub fn compare_versions(client_ver: &str, os_ver: &str) -> bool {
         return false;
     }
 
+    // The same version string on both sides is the same build, even when it
+    // carries neither a commit hash nor a vX.Y version - e.g. a client and
+    // firmware built together from a source tarball, which report
+    // "Iceman/master/release (no_git)".
+    // Only if the string looks like a client/firmware version, so two equal
+    // garbage strings still count as a mismatch and the flash prompt shows.
+    if client_ver.trim() == os_ver.trim() && looks_like_version(client_ver) {
+        return true;
+    }
+
     // Primary: compare commit hashes
     let client_commit = extract_commit_hash(client_ver);
     let os_commit = extract_commit_hash(os_ver);
@@ -116,6 +126,20 @@ pub fn compare_versions(client_ver: &str, os_ver: &str) -> bool {
 
     // Can't compare — assume mismatch
     false
+}
+
+/// True for strings shaped like the version the client and firmware report,
+/// `<owner>/<branch>/<tag>` followed by details, e.g.
+/// "Iceman/master/v4.20728-123-gdf01f8a" or "Iceman/master/release (no_git)".
+fn looks_like_version(v: &str) -> bool {
+    let first = v.split_whitespace().next().unwrap_or("");
+    let parts: Vec<&str> = first.split('/').collect();
+    parts.len() >= 3
+        && parts.iter().all(|p| {
+            !p.is_empty()
+                && p.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "-_.+".contains(c))
+        })
 }
 
 /// Detect hardware variant from `hw version` output.
@@ -177,6 +201,11 @@ fn extract_base_version(version: &str) -> Option<String> {
 fn parse_model(output: &str) -> String {
     for line in output.lines() {
         let trimmed = line.trim();
+        // Client status lines ("[+] Using UART port tcp:Proxmark5.local:18888")
+        // can carry a host name with "Proxmark" in it; the model is never one.
+        if is_status_line(trimmed) {
+            continue;
+        }
         if (trimmed.contains("Prox") && trimmed.contains("RFID")) || trimmed.contains("Proxmark") {
             let cleaned = trimmed.trim_matches(|c: char| !c.is_alphanumeric() && c != ' ');
             if !cleaned.is_empty() {
@@ -185,6 +214,17 @@ fn parse_model(output: &str) -> String {
         }
     }
     "Proxmark3".to_string()
+}
+
+/// A client message line such as `[+] ...`, `[=] ...` or `[!!] ...`.
+fn is_status_line(line: &str) -> bool {
+    let Some(rest) = line.strip_prefix('[') else {
+        return false;
+    };
+    match rest.find(']') {
+        Some(end) => end > 0 && rest[..end].chars().all(|c| "+-=!#?".contains(c)),
+        None => false,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -302,6 +342,20 @@ mod tests {
     }
 
     #[test]
+    fn test_compare_identical_without_version() {
+        // Client and firmware built together from a source tarball.
+        let v = "Iceman/master/release (no_git)-suspect  no sha256";
+        assert!(compare_versions(v, v));
+    }
+
+    #[test]
+    fn test_compare_identical_garbage_is_mismatch() {
+        for v in ["?????", "[!!] timeout", "\u{fffd}\u{fffd}", "a//b", "no version"] {
+            assert!(!compare_versions(v, v), "{v:?} must not count as a match");
+        }
+    }
+
+    #[test]
     fn test_compare_empty() {
         assert!(!compare_versions("", ""));
         assert!(!compare_versions("Iceman/master/v4.20728", ""));
@@ -389,5 +443,15 @@ OS......... Iceman/master/v4.20469-164-g0e95c62ad-suspect 2025-08-02 22:16:55 ef
             info.os_version
         );
         assert!(!info.versions_match, "should NOT match — different commits");
+    }
+
+    #[test]
+    fn model_ignores_host_names_in_status_lines() {
+        let out = "[+] Using UART port tcp:Proxmark5.local:18888\n\
+                   [+] Communicating with PM3 over FPC UART over TCP\n\
+                   [fpc|tcp|script] pm5 --> hw version\n\
+                    [ Proxmark5 ]\n";
+        assert_eq!(parse_model(out).trim(), "Proxmark5");
+        assert_eq!(parse_model("[=] tcp:proxmark-lab:18888\n"), "Proxmark3");
     }
 }
