@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { TerminalPanel } from '../shared/TerminalPanel';
+import { WifiSetupDialog } from './WifiSetupDialog';
+import { BlePairingDialog } from './BlePairingDialog';
 
 export interface BwmBatteryStatus {
   voltage_mv: number;
@@ -23,20 +25,34 @@ export function BwmPanel({ port, canAccessBwm, pollIntervalMs = 5000 }: BwmPanel
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [pollingEnabled, setPollingEnabled] = useState<boolean>(true);
-  const requestSeq = useRef(0);
+  const [wifiOpen, setWifiOpen] = useState<boolean>(false);
+  const [pairingOpen, setPairingOpen] = useState<boolean>(false);
+  // `generation` changes only when the port or the capability does, and an
+  // answer is dropped only if it belongs to an older generation. It used to
+  // change on every poll, so over a slow link (an answer takes longer than the
+  // poll interval, as over Wi-Fi) each answer was already stale on arrival and
+  // the panel never showed a value. `inFlightGeneration` keeps polls from
+  // overlapping: a tick or a REFRESH while a query is still running waits for it.
+  const generation = useRef(0);
+  const inFlightGeneration = useRef<number | null>(null);
 
   const fetchStatus = useCallback(
     async (manual = false) => {
       if (!canAccessBwm || !port) return;
-      const seq = ++requestSeq.current;
+      const gen = generation.current;
+      if (inFlightGeneration.current === gen) {
+        if (manual) setLoading(true); // cleared when the running query ends
+        return;
+      }
+      inFlightGeneration.current = gen;
       if (manual) setLoading(true);
-      setError(null);
       try {
         const result = await invoke<BwmBatteryStatus>('get_bwm_battery_status', { port });
-        if (seq !== requestSeq.current) return;
+        if (gen !== generation.current) return;
+        setError(null);
         setStatus(result);
       } catch (err) {
-        if (seq !== requestSeq.current) return;
+        if (gen !== generation.current) return;
         const message =
           typeof err === 'string'
             ? err
@@ -45,14 +61,15 @@ export function BwmPanel({ port, canAccessBwm, pollIntervalMs = 5000 }: BwmPanel
               : JSON.stringify(err);
         setError(message);
       } finally {
-        if (seq === requestSeq.current) setLoading(false);
+        if (inFlightGeneration.current === gen) inFlightGeneration.current = null;
+        if (gen === generation.current) setLoading(false);
       }
     },
     [canAccessBwm, port],
   );
 
   useEffect(() => {
-    requestSeq.current += 1; // invalidate in-flight responses
+    generation.current += 1; // answers to the previous port or capability are dropped
     setStatus(null);
     setError(null);
     setLoading(false);
@@ -126,6 +143,40 @@ export function BwmPanel({ port, canAccessBwm, pollIntervalMs = 5000 }: BwmPanel
             }}
           >
             POLL: {pollingEnabled ? 'ON' : 'OFF'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setWifiOpen(true)}
+            disabled={!port}
+            style={{
+              background: 'var(--bg-void)',
+              color: 'var(--green-bright)',
+              border: '1px solid var(--green-dim)',
+              fontFamily: 'var(--font-mono)',
+              fontSize: '12px',
+              padding: '4px 10px',
+              cursor: port ? 'pointer' : 'not-allowed',
+              opacity: port ? 1 : 0.6,
+            }}
+          >
+            WI-FI SETUP
+          </button>
+          <button
+            type="button"
+            onClick={() => setPairingOpen(true)}
+            disabled={!port}
+            style={{
+              background: 'var(--bg-void)',
+              color: 'var(--green-bright)',
+              border: '1px solid var(--green-dim)',
+              fontFamily: 'var(--font-mono)',
+              fontSize: '12px',
+              padding: '4px 10px',
+              cursor: port ? 'pointer' : 'not-allowed',
+              opacity: port ? 1 : 0.6,
+            }}
+          >
+            BLE PAIRING
           </button>
           <span style={{ color: 'var(--green-dim)', fontSize: '11px' }}>
             {port ? `PORT ${port}` : 'NO PORT'} · {pollIntervalMs / 1000}s
@@ -226,6 +277,8 @@ export function BwmPanel({ port, canAccessBwm, pollIntervalMs = 5000 }: BwmPanel
           </div>
         )}
       </div>
+      {wifiOpen && <WifiSetupDialog port={port} onClose={() => setWifiOpen(false)} />}
+      {pairingOpen && <BlePairingDialog port={port} onClose={() => setPairingOpen(false)} />}
     </TerminalPanel>
   );
 }

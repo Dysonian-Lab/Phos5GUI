@@ -70,6 +70,9 @@ pub struct AntennaTestResult {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Route `log` output to stderr; the level comes from RUST_LOG (errors only
+    // without it). `try_init` leaves an already installed logger alone.
+    let _ = env_logger::try_init();
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_opener::init())
@@ -142,6 +145,14 @@ pub fn run() {
             commands::pm5::pm5_session_start,
             commands::pm5::pm5_session_send,
             commands::pm5::pm5_session_stop,
+            commands::pm5::bwm_wifi_link,
+            commands::pm5::bwm_ble_pairing,
+            commands::pm5::bwm_ble_status,
+            commands::pm5::bwm_ble_pairing_change,
+            commands::pm5::bwm_wifi_start,
+            commands::pm5::bwm_wifi_status,
+            commands::pm5::bwm_wifi_stop,
+            commands::pm5::bwm_wifi_adopt_port,
             commands::erase::detect_chip,
             commands::erase::wipe_chip,
             commands::saved::save_card,

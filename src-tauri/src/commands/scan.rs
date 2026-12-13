@@ -25,15 +25,16 @@ pub async fn scan_card(
     app: AppHandle,
     machine: State<'_, Mutex<WizardMachine>>,
     hf_state: State<'_, HfOperationState>,
+    session: State<'_, crate::pm3::connection::ManagedPm5Session>,
     quick_scan: Option<bool>,
 ) -> Result<WizardState, AppError> {
     // Get the port from current state, then transition to ScanningCard
-    let port = {
+    let (port, model) = {
         let mut m = machine
             .lock()
             .map_err(|e| AppError::CommandFailed(format!("State lock poisoned: {}", e)))?;
-        let port = match &m.current {
-            WizardState::DeviceConnected { port, .. } => port.clone(),
+        let (port, model) = match &m.current {
+            WizardState::DeviceConnected { port, model, .. } => (port.clone(), model.clone()),
             _ => {
                 return Err(AppError::InvalidTransition(
                     "Must be in DeviceConnected to scan".to_string(),
@@ -41,7 +42,7 @@ pub async fn scan_card(
             }
         };
         m.transition(WizardAction::StartScan)?;
-        port
+        (port, model)
     };
 
     // Bootstrap dumps directory
@@ -340,6 +341,10 @@ pub async fn scan_card(
                     Some("Blank EM4305 chip — no credential payload to emulate or read.".to_string())
                 };
             }
+            // The scan is over: blink the PM5 LED unless an interactive
+            // session's client still has the port open. Fire and forget, it
+            // cannot change the result.
+            crate::probe::card_blink::on_card_found(&model, &port, session.is_active_on(&port));
             finish_scan(&machine, card_type, card_data)
         }
         None => {

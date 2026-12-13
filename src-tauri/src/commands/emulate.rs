@@ -175,7 +175,11 @@ pub async fn start_emulation(
         }
     };
 
-    let args = ["-p", port.as_str(), "-c", cmd.as_str()];
+    // The client gets the address of a `tcp:` host name resolved once per app
+    // start, not the name to look up again.
+    connection::warm_port(&port).await;
+    let client_port = crate::probe::transport::client_port(&port);
+    let args = ["-p", client_port.as_str(), "-c", cmd.as_str()];
     let child = app
         .shell()
         .command("proxmark3")
