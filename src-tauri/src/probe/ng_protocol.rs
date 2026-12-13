@@ -58,26 +58,11 @@ const CMD_CAPABILITIES: u16 = 0x0112;
 const CMD_PM5_BWM_GET_BATTERY: u16 = 0x0184;
 /// CMD_CEP_STATUS — returns PM5 CEP (Communication Expansion Port) status.
 const CMD_CEP_STATUS: u16 = 0x0185;
-/// CMD_FPGA_STATUS — returns PM5 FPGA management status.
-const CMD_FPGA_STATUS: u16 = 0x0501;
-/// CMD_FPGA_BITSTREAM_LOAD — load a bitstream into the PM5 FPGA (0x0501 family).
-///
-/// The PM5 FPGA management opcode block is `0x0501..0x0503` (Section 8.1). The
-/// bitstream load opcode is exposed here so `pm5_provision` can push a concrete
-/// bitstream frame instead of guessing client CLI strings.
-pub const CMD_FPGA_BITSTREAM_LOAD: u16 = 0x0501;
-/// CMD_PM5_POWER_GET_STATUS — returns PM5 power rail telemetry.
-const CMD_PM5_POWER_GET_STATUS: u16 = 0x0170;
-/// CMD_PM5_POWER_SET_RAIL — enables/disables a PM5 power rail.
-const CMD_PM5_POWER_SET_RAIL: u16 = 0x0171;
-/// CMD_PM5_RGB_SET_COLOR — sets PM5 RGB LED color/mode/brightness.
-const CMD_PM5_RGB_SET_COLOR: u16 = 0x0180;
-/// CMD_PM5_RGB_GET_STATUS — returns PM5 RGB LED status.
-const CMD_PM5_RGB_GET_STATUS: u16 = 0x0182;
-/// CMD_PM5_GET_FACTORY_INFO — returns PM5 factory production info.
-const CMD_PM5_GET_FACTORY_INFO: u16 = 0x0160;
-/// CMD_PM5_ANTENNA_GET_STATUS — returns PM5 antenna tuning/telemetry.
-const CMD_PM5_ANTENNA_GET_STATUS: u16 = 0x0162;
+/// CMD_PM5_RGB_SET — sets the antenna RGB LED colour (payload: r, g, b).
+const CMD_PM5_RGB_SET_COLOR: u16 = 0x0178;
+/// CMD_EEPROM_FACTORY_INFO_READ — returns the 256-byte factory info EEPROM
+/// (proxmark5_factory_info_v1_t).
+const CMD_PM5_GET_FACTORY_INFO: u16 = 0x0172;
 
 /// Postamble magic accepted when a device omits a real CRC (0x3362).
 const POSTAMBLE_MAGIC: u16 = 0x3362;
@@ -156,18 +141,19 @@ pub struct NgResponse {
 }
 
 // ---------------------------------------------------------------------------
-// CRC16 (CCITT-FALSE, poly 0x1021, init 0xFFFF)
+// CRC16 (CRC-14443-A: reflected poly 0x8408, init 0x6363), as used by the
+// Proxmark3 client and firmware for NG frames (common/crc16.c, CRC_14443_A).
 // ---------------------------------------------------------------------------
 
 fn crc16(data: &[u8]) -> u16 {
-    let mut crc: u16 = 0xFFFF;
+    let mut crc: u16 = 0x6363;
     for &byte in data {
-        crc ^= (byte as u16) << 8;
+        crc ^= byte as u16;
         for _ in 0..8 {
-            if crc & 0x8000 != 0 {
-                crc = (crc << 1) ^ 0x1021;
+            if crc & 0x0001 != 0 {
+                crc = (crc >> 1) ^ 0x8408;
             } else {
-                crc <<= 1;
+                crc >>= 1;
             }
         }
     }
@@ -192,7 +178,9 @@ pub fn build_ng_frame(cmd: u16, payload: &[u8]) -> Vec<u8> {
     frame.extend_from_slice(payload);
 
     let crc = crc16(&frame[..COMMAND_PREAMBLE_LEN + payload.len()]);
-    frame.extend_from_slice(&crc.to_le_bytes());
+    // The firmware compares `(first << 8) + second` (first = CRC low byte)
+    // with the little-endian postamble u16, so the CRC goes high byte first.
+    frame.extend_from_slice(&crc.to_be_bytes());
     frame
 }
 
@@ -228,10 +216,13 @@ pub fn read_ng_response(port: &mut dyn SerialPort) -> Result<NgResponse, AppErro
     port.read_exact(&mut post).map_err(|e| {
         AppError::CommandFailed(format!("Failed to read NG response postamble: {e}"))
     })?;
-    let crc = u16::from_le_bytes([post[0], post[1]]);
+    // Over USB the firmware sends the postamble magic instead of a CRC;
+    // a real CRC is sent high byte first (see build_ng_frame).
+    let postamble = u16::from_le_bytes([post[0], post[1]]);
+    let crc = u16::from_be_bytes([post[0], post[1]]);
 
     let expected_crc = crc16(&[&pre[..], &data].concat());
-    if crc != POSTAMBLE_MAGIC && crc != expected_crc {
+    if postamble != POSTAMBLE_MAGIC && crc != expected_crc {
         return Err(AppError::CommandFailed(format!(
             "NG response CRC mismatch: got 0x{crc:04X}, expected 0x{expected_crc:04X}"
         )));
@@ -414,149 +405,8 @@ pub async fn query_cep_status_raw(port: &str, baudrate: u32) -> Result<Vec<u8>, 
     Ok(result?)
 }
 
-/// Query PM5 FPGA management status via direct serial NG command.
-/// Sends CMD_FPGA_STATUS (0x0501) and returns the raw response payload.
-/// Releases the port with a short delay to avoid Windows COM handle contention.
-pub async fn query_fpga_status_raw(port: &str, baudrate: u32) -> Result<Vec<u8>, AppError> {
-    let lock = port_serial_lock(port);
-    let _guard = lock.lock().await;
-    let port = port.to_string();
-    let result = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, AppError> {
-        let mut sp = serialport::new(&port, baudrate)
-            .timeout(Duration::from_millis(5000))
-            .open()
-            .map_err(|e| {
-                AppError::CommandFailed(format!("Failed to open serial port {port}: {e}"))
-            })?;
-
-        let frame = build_ng_frame(CMD_FPGA_STATUS, &[]);
-        sp.write_all(&frame).map_err(|e| {
-            AppError::CommandFailed(format!("Failed to write CMD_FPGA_STATUS: {e}"))
-        })?;
-
-        let resp = read_ng_response(&mut *sp)?;
-        if resp.status != 0 {
-            return Err(AppError::CommandFailed(format!(
-                "CMD_FPGA_STATUS rejected with status {} reason {}",
-                resp.status, resp.reason
-            )));
-        }
-
-        drop(sp);
-        Ok(resp.data)
-    })
-    .await
-    .map_err(|e| AppError::CommandFailed(format!("FPGA query task failed: {e}")))?;
-
-    sleep(Duration::from_millis(150)).await;
-    Ok(result?)
-}
-
-/// Build the NG frame that loads an FPGA bitstream (CMD_FPGA_BITSTREAM_LOAD).
-///
-/// The whole bitstream is carried as the frame payload. Bitstreams larger than
-/// the 15-bit NG payload limit are rejected by `load_fpga_bitstream_raw` rather
-/// than silently truncated.
-pub fn build_fpga_bitstream_frame(bitstream: &[u8]) -> Vec<u8> {
-    build_ng_frame(CMD_FPGA_BITSTREAM_LOAD, bitstream)
-}
-
-/// Load an FPGA bitstream into the PM5 device via CMD_FPGA_BITSTREAM_LOAD.
-///
-/// Sends the raw NG frame carrying the bitstream bytes and returns the response
-/// payload. Acquires the shared per-port serial lock so this cannot race a
-/// client process spawn or another serial query on the same port.
-pub async fn load_fpga_bitstream_raw(
-    port: &str,
-    baudrate: u32,
-    bitstream: &[u8],
-) -> Result<Vec<u8>, AppError> {
-    if bitstream.is_empty() {
-        return Err(AppError::CommandFailed("FPGA bitstream is empty".into()));
-    }
-    if bitstream.len() > MAX_PAYLOAD_LEN {
-        return Err(AppError::CommandFailed(format!(
-            "FPGA bitstream is {} bytes, exceeding the single-frame NG payload limit of {} bytes",
-            bitstream.len(),
-            MAX_PAYLOAD_LEN
-        )));
-    }
-
-    let lock = port_serial_lock(port);
-    let _guard = lock.lock().await;
-    let port = port.to_string();
-    let bitstream = bitstream.to_vec();
-    let result = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, AppError> {
-        let mut sp = serialport::new(&port, baudrate)
-            .timeout(Duration::from_secs(10))
-            .open()
-            .map_err(|e| {
-                AppError::CommandFailed(format!("Failed to open serial port {port}: {e}"))
-            })?;
-
-        let frame = build_fpga_bitstream_frame(&bitstream);
-        sp.write_all(&frame).map_err(|e| {
-            AppError::CommandFailed(format!("Failed to write CMD_FPGA_BITSTREAM_LOAD: {e}"))
-        })?;
-
-        let resp = read_ng_response(&mut *sp)?;
-        if resp.status != 0 {
-            return Err(AppError::CommandFailed(format!(
-                "CMD_FPGA_BITSTREAM_LOAD rejected with status {} reason {}",
-                resp.status, resp.reason
-            )));
-        }
-
-        drop(sp);
-        Ok(resp.data)
-    })
-    .await
-    .map_err(|e| AppError::CommandFailed(format!("FPGA bitstream load task failed: {e}")))?;
-
-    sleep(Duration::from_millis(150)).await;
-    result
-}
-
-/// Query PM5 RGB LED status via direct serial NG command.
-/// Sends CMD_PM5_RGB_GET_STATUS (0x0182) and returns the raw response payload.
-/// Releases the port with a short delay to avoid Windows COM handle contention.
-pub async fn query_rgb_status_raw(port: &str, baudrate: u32) -> Result<Vec<u8>, AppError> {
-    let lock = port_serial_lock(port);
-    let _guard = lock.lock().await;
-    let port = port.to_string();
-    let result = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, AppError> {
-        let mut sp = serialport::new(&port, baudrate)
-            .timeout(Duration::from_millis(2000))
-            .open()
-            .map_err(|e| {
-                AppError::CommandFailed(format!("Failed to open serial port {port}: {e}"))
-            })?;
-
-        let frame = build_ng_frame(CMD_PM5_RGB_GET_STATUS, &[]);
-        sp.write_all(&frame).map_err(|e| {
-            AppError::CommandFailed(format!("Failed to write CMD_PM5_RGB_GET_STATUS: {e}"))
-        })?;
-
-        let resp = read_ng_response(&mut *sp)?;
-        if resp.status != 0 {
-            return Err(AppError::CommandFailed(format!(
-                "CMD_PM5_RGB_GET_STATUS rejected with status {} reason {}",
-                resp.status, resp.reason
-            )));
-        }
-
-        drop(sp);
-        Ok(resp.data)
-    })
-    .await
-    .map_err(|e| AppError::CommandFailed(format!("RGB query task failed: {e}")))?;
-
-    sleep(Duration::from_millis(150)).await;
-    Ok(result?)
-}
-
 /// Send an RGB LED configuration command to the PM5 device.
-/// Sends CMD_PM5_RGB_SET_COLOR (0x0180) with the given payload and verifies the response.
+/// Sends CMD_PM5_RGB_SET (0x0178) with the given payload and verifies the response.
 /// Releases the port with a short delay to avoid Windows COM handle contention.
 pub async fn send_rgb_command_raw(
     port: &str,
@@ -598,89 +448,8 @@ pub async fn send_rgb_command_raw(
     result
 }
 
-/// Query PM5 power rail telemetry via direct serial NG command.
-/// Sends CMD_PM5_POWER_GET_STATUS (0x0170) and returns the raw response payload.
-/// Releases the port with a short delay to avoid Windows COM handle contention.
-pub async fn query_power_status_raw(port: &str, baudrate: u32) -> Result<Vec<u8>, AppError> {
-    let lock = port_serial_lock(port);
-    let _guard = lock.lock().await;
-    let port = port.to_string();
-    let result = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, AppError> {
-        let mut sp = serialport::new(&port, baudrate)
-            .timeout(Duration::from_millis(2000))
-            .open()
-            .map_err(|e| {
-                AppError::CommandFailed(format!("Failed to open serial port {port}: {e}"))
-            })?;
-
-        let frame = build_ng_frame(CMD_PM5_POWER_GET_STATUS, &[]);
-        sp.write_all(&frame).map_err(|e| {
-            AppError::CommandFailed(format!("Failed to write CMD_PM5_POWER_GET_STATUS: {e}"))
-        })?;
-
-        let resp = read_ng_response(&mut *sp)?;
-        if resp.status != 0 {
-            return Err(AppError::CommandFailed(format!(
-                "CMD_PM5_POWER_GET_STATUS rejected with status {} reason {}",
-                resp.status, resp.reason
-            )));
-        }
-
-        drop(sp);
-        Ok(resp.data)
-    })
-    .await
-    .map_err(|e| AppError::CommandFailed(format!("Power query task failed: {e}")))?;
-
-    sleep(Duration::from_millis(150)).await;
-    Ok(result?)
-}
-
-/// Send a power rail enable/disable command to the PM5 device.
-/// Sends CMD_PM5_POWER_SET_RAIL (0x0171) with the given payload and verifies the response.
-/// Releases the port with a short delay to avoid Windows COM handle contention.
-pub async fn send_power_command_raw(
-    port: &str,
-    baudrate: u32,
-    payload: &[u8],
-) -> Result<(), AppError> {
-    let lock = port_serial_lock(port);
-    let _guard = lock.lock().await;
-    let port = port.to_string();
-    let payload = payload.to_vec();
-    let result = tokio::task::spawn_blocking(move || -> Result<(), AppError> {
-        let mut sp = serialport::new(&port, baudrate)
-            .timeout(Duration::from_millis(2000))
-            .open()
-            .map_err(|e| {
-                AppError::CommandFailed(format!("Failed to open serial port {port}: {e}"))
-            })?;
-
-        let frame = build_ng_frame(CMD_PM5_POWER_SET_RAIL, &payload);
-        sp.write_all(&frame).map_err(|e| {
-            AppError::CommandFailed(format!("Failed to write CMD_PM5_POWER_SET_RAIL: {e}"))
-        })?;
-
-        let resp = read_ng_response(&mut *sp)?;
-        if resp.status != 0 {
-            return Err(AppError::CommandFailed(format!(
-                "CMD_PM5_POWER_SET_RAIL rejected with status {} reason {}",
-                resp.status, resp.reason
-            )));
-        }
-
-        drop(sp);
-        Ok(())
-    })
-    .await
-    .map_err(|e| AppError::CommandFailed(format!("Power command task failed: {e}")))?;
-
-    sleep(Duration::from_millis(150)).await;
-    result
-}
-
 /// Query PM5 factory production info via direct serial NG command.
-/// Sends CMD_PM5_GET_FACTORY_INFO (0x0160) and returns the raw response payload.
+/// Sends CMD_EEPROM_FACTORY_INFO_READ (0x0172) and returns the raw response payload.
 /// Releases the port with a short delay to avoid Windows COM handle contention.
 pub async fn query_factory_info_raw(port: &str, baudrate: u32) -> Result<Vec<u8>, AppError> {
     let lock = port_serial_lock(port);
@@ -717,73 +486,23 @@ pub async fn query_factory_info_raw(port: &str, baudrate: u32) -> Result<Vec<u8>
     Ok(result?)
 }
 
-/// Query PM5 antenna tuning/telemetry status via direct serial NG command.
-/// Sends CMD_PM5_ANTENNA_GET_STATUS (0x0162) and returns the raw response payload.
-/// Releases the port with a short delay to avoid Windows COM handle contention.
-pub async fn query_antenna_status_raw(port: &str, baudrate: u32) -> Result<Vec<u8>, AppError> {
-    let lock = port_serial_lock(port);
-    let _guard = lock.lock().await;
-    let port = port.to_string();
-    let result = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, AppError> {
-        let mut sp = serialport::new(&port, baudrate)
-            .timeout(Duration::from_millis(2000))
-            .open()
-            .map_err(|e| {
-                AppError::CommandFailed(format!("Failed to open serial port {port}: {e}"))
-            })?;
-
-        let frame = build_ng_frame(CMD_PM5_ANTENNA_GET_STATUS, &[]);
-        sp.write_all(&frame).map_err(|e| {
-            AppError::CommandFailed(format!("Failed to write CMD_PM5_ANTENNA_GET_STATUS: {e}"))
-        })?;
-
-        let resp = read_ng_response(&mut *sp)?;
-        if resp.status != 0 {
-            return Err(AppError::CommandFailed(format!(
-                "CMD_PM5_ANTENNA_GET_STATUS rejected with status {} reason {}",
-                resp.status, resp.reason
-            )));
-        }
-
-        drop(sp);
-        Ok(resp.data)
-    })
-    .await
-    .map_err(|e| AppError::CommandFailed(format!("Antenna query task failed: {e}")))?;
-
-    sleep(Duration::from_millis(150)).await;
-    Ok(result?)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn fpga_bitstream_frame_has_correct_header_and_payload() {
-        let frame = build_fpga_bitstream_frame(&[0xAA, 0xBB]);
-
-        assert_eq!(&frame[0..4], &REQUEST_MAGIC.to_le_bytes());
-        let len_ng = u16::from_le_bytes([frame[4], frame[5]]);
-        assert_eq!(len_ng & 0x7FFF, 2);
-        assert_eq!(len_ng & NG_FLAG, NG_FLAG);
-        assert_eq!(
-            u16::from_le_bytes([frame[6], frame[7]]),
-            CMD_FPGA_BITSTREAM_LOAD
-        );
-        assert_eq!(&frame[8..10], &[0xAA, 0xBB]);
-        assert_eq!(
-            u16::from_le_bytes([frame[10], frame[11]]),
-            crc16(&frame[..10])
-        );
+    fn crc16_is_crc_14443_a() {
+        // Standard check value of CRC-16/ISO-IEC-14443-3-A.
+        assert_eq!(crc16(b"123456789"), 0xBF05);
     }
 
     #[test]
-    fn fpga_bitstream_frame_empty_payload() {
-        let frame = build_fpga_bitstream_frame(&[]);
-        let len_ng = u16::from_le_bytes([frame[4], frame[5]]);
-        assert_eq!(len_ng & 0x7FFF, 0);
-        assert_eq!(frame.len(), COMMAND_PREAMBLE_LEN + POSTAMBLE_LEN);
+    fn ping_frame_matches_firmware_capture() {
+        // CMD_PING with payload 0..32, accepted by a PM5 (echo verified on hardware).
+        let payload: Vec<u8> = (0..32u8).collect();
+        let frame = build_ng_frame(CMD_PING, &payload);
+        assert_eq!(&frame[..8], &[0x50, 0x4d, 0x33, 0x61, 0x20, 0x80, 0x09, 0x01]);
+        assert_eq!(&frame[frame.len() - 2..], &[0x19, 0x83]);
     }
 
     #[test]

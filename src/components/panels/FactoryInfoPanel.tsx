@@ -4,9 +4,9 @@ import { TerminalPanel } from '../shared/TerminalPanel';
 
 export interface FactoryInfo {
   serial_number: string;
-  batch_id: string;
+  production_id: number;
   production_date: string;
-  qc_passed: boolean;
+  hardware_version: number;
 }
 
 export interface FactoryInfoPanelProps {
@@ -55,7 +55,6 @@ export function FactoryInfoPanel({ port }: FactoryInfoPanelProps) {
     }
   }, [port, fetchInfo]);
 
-  const qcPassed = info?.qc_passed ?? false;
 
   return (
     <TerminalPanel title="FACTORY INFO">
@@ -106,25 +105,14 @@ export function FactoryInfoPanel({ port }: FactoryInfoPanelProps) {
 
         {info && (
           <div style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '4px 12px', fontSize: '12px' }}>
-            <span style={{ color: 'var(--green-dim)' }}>SERIAL NUMBER</span>
+            <span style={{ color: 'var(--green-dim)' }}>CHIP ID</span>
             <span style={{ color: 'var(--green-bright)' }}>{info.serial_number || 'N/A'}</span>
-            <span style={{ color: 'var(--green-dim)' }}>BATCH ID</span>
-            <span style={{ color: 'var(--green-bright)' }}>{info.batch_id || 'N/A'}</span>
+            <span style={{ color: 'var(--green-dim)' }}>PRODUCTION ID</span>
+            <span style={{ color: 'var(--green-bright)' }}>{info.production_id}</span>
             <span style={{ color: 'var(--green-dim)' }}>PRODUCTION DATE</span>
             <span style={{ color: 'var(--green-bright)' }}>{info.production_date || 'N/A'}</span>
-            <span style={{ color: 'var(--green-dim)' }}>QC STATUS</span>
-            <span
-              style={{
-                padding: '2px 8px',
-                border: `1px solid ${qcPassed ? 'var(--green-bright)' : 'var(--amber)'}`,
-                color: qcPassed ? 'var(--green-bright)' : 'var(--amber)',
-                fontSize: '11px',
-                fontWeight: 600,
-                background: 'var(--bg-void)',
-              }}
-            >
-              {qcPassed ? 'PASSED' : 'FAILED'}
-            </span>
+            <span style={{ color: 'var(--green-dim)' }}>HARDWARE VERSION</span>
+            <span style={{ color: 'var(--green-bright)' }}>{info.hardware_version}</span>
           </div>
         )}
       </div>
