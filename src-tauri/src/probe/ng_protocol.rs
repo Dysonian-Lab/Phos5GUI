@@ -1,13 +1,14 @@
 use std::collections::HashMap;
+use std::io::Read;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use serde::Serialize;
-use serialport::SerialPort;
 use tokio::sync::Mutex as AsyncMutex;
 use tokio::time::sleep;
 
 use crate::error::AppError;
+use crate::probe::transport;
 
 // ---------------------------------------------------------------------------
 // Serial concurrency guard (Windows COM collision protection)
@@ -32,7 +33,9 @@ pub fn port_serial_lock(port: &str) -> Arc<AsyncMutex<()>> {
     let mut map = SERIAL_PORT_LOCKS
         .lock()
         .expect("serial port lock map poisoned");
-    map.entry(port.to_string())
+    // Keyed by the canonical port: a BWM serves one client at a time, so two
+    // spellings of the same `tcp:` endpoint must share one lock.
+    map.entry(transport::lock_key(port))
         .or_insert_with(|| Arc::new(AsyncMutex::new(())))
         .clone()
 }
@@ -185,7 +188,7 @@ pub fn build_ng_frame(cmd: u16, payload: &[u8]) -> Vec<u8> {
 }
 
 /// Read and validate a response NG frame from `port`.
-pub fn read_ng_response(port: &mut dyn SerialPort) -> Result<NgResponse, AppError> {
+pub fn read_ng_response<R: Read + ?Sized>(port: &mut R) -> Result<NgResponse, AppError> {
     // Preamble.
     let mut pre = [0u8; RESPONSE_PREAMBLE_LEN];
     port.read_exact(&mut pre).map_err(|e| {
@@ -258,12 +261,7 @@ pub async fn probe_device_capabilities(port: &str, baudrate: u32) -> Result<Prob
     let port_owned = port.to_string();
     let result = tokio::task::spawn_blocking(move || -> Result<ProbeResult, AppError> {
         // 1. Open the serial port directly.
-        let mut port = serialport::new(port_owned.as_str(), baudrate)
-            .timeout(Duration::from_millis(2000))
-            .open()
-            .map_err(|e| {
-                AppError::CommandFailed(format!("Failed to open serial port {port_owned}: {e}"))
-            })?;
+        let mut port = transport::open_stream(port_owned.as_str(), baudrate, Duration::from_millis(2000))?;
 
         // 2. Send CMD_PING (NG frame) with an incrementing 32-byte pattern.
         let ping_payload: Vec<u8> = (0..PING_PAYLOAD_LEN as u8).collect();
@@ -338,12 +336,7 @@ pub async fn query_bwm_battery_raw(port: &str, baudrate: u32) -> Result<Vec<u8>,
     let _guard = lock.lock().await;
     let port = port.to_string();
     let result = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, AppError> {
-        let mut sp = serialport::new(&port, baudrate)
-            .timeout(Duration::from_millis(5000))
-            .open()
-            .map_err(|e| {
-                AppError::CommandFailed(format!("Failed to open serial port {port}: {e}"))
-            })?;
+        let mut sp = transport::open_stream(&port, baudrate, Duration::from_millis(5000))?;
 
         let frame = build_ng_frame(CMD_PM5_BWM_GET_BATTERY, &[]);
         sp.write_all(&frame).map_err(|e| {
@@ -376,12 +369,7 @@ pub async fn query_cep_status_raw(port: &str, baudrate: u32) -> Result<Vec<u8>, 
     let _guard = lock.lock().await;
     let port = port.to_string();
     let result = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, AppError> {
-        let mut sp = serialport::new(&port, baudrate)
-            .timeout(Duration::from_millis(2000))
-            .open()
-            .map_err(|e| {
-                AppError::CommandFailed(format!("Failed to open serial port {port}: {e}"))
-            })?;
+        let mut sp = transport::open_stream(&port, baudrate, Duration::from_millis(2000))?;
 
         let frame = build_ng_frame(CMD_CEP_STATUS, &[]);
         sp.write_all(&frame)
@@ -418,12 +406,7 @@ pub async fn send_rgb_command_raw(
     let port = port.to_string();
     let payload = payload.to_vec();
     let result = tokio::task::spawn_blocking(move || -> Result<(), AppError> {
-        let mut sp = serialport::new(&port, baudrate)
-            .timeout(Duration::from_millis(2000))
-            .open()
-            .map_err(|e| {
-                AppError::CommandFailed(format!("Failed to open serial port {port}: {e}"))
-            })?;
+        let mut sp = transport::open_stream(&port, baudrate, Duration::from_millis(2000))?;
 
         let frame = build_ng_frame(CMD_PM5_RGB_SET_COLOR, &payload);
         sp.write_all(&frame).map_err(|e| {
@@ -456,12 +439,7 @@ pub async fn query_factory_info_raw(port: &str, baudrate: u32) -> Result<Vec<u8>
     let _guard = lock.lock().await;
     let port = port.to_string();
     let result = tokio::task::spawn_blocking(move || -> Result<Vec<u8>, AppError> {
-        let mut sp = serialport::new(&port, baudrate)
-            .timeout(Duration::from_millis(2000))
-            .open()
-            .map_err(|e| {
-                AppError::CommandFailed(format!("Failed to open serial port {port}: {e}"))
-            })?;
+        let mut sp = transport::open_stream(&port, baudrate, Duration::from_millis(2000))?;
 
         let frame = build_ng_frame(CMD_PM5_GET_FACTORY_INFO, &[]);
         sp.write_all(&frame).map_err(|e| {
@@ -513,4 +491,89 @@ mod tests {
         assert!(Arc::ptr_eq(&a1, &a2));
         assert!(!Arc::ptr_eq(&a1, &b));
     }
+
+    #[test]
+    fn port_serial_lock_is_shared_between_spellings_of_one_tcp_endpoint() {
+        let a = port_serial_lock("tcp:Lock-Test.local:18888");
+        let b = port_serial_lock("tcp:lock-test.LOCAL:18888");
+        let other = port_serial_lock("tcp:lock-test.local:18889");
+        assert!(Arc::ptr_eq(&a, &b));
+        assert!(!Arc::ptr_eq(&a, &other));
+    }
+
+    /// Build a device-side response frame for tests.
+    fn response_frame(cmd: u16, status: i8, data: &[u8]) -> Vec<u8> {
+        let mut frame = Vec::new();
+        frame.extend_from_slice(&RESPONSE_MAGIC.to_le_bytes());
+        frame.extend_from_slice(&((data.len() as u16 & 0x7FFF) | NG_FLAG).to_le_bytes());
+        frame.push(status as u8);
+        frame.push(0);
+        frame.extend_from_slice(&cmd.to_le_bytes());
+        frame.extend_from_slice(data);
+        let crc = crc16(&frame);
+        // Same byte order as the firmware's responses: high byte first.
+        frame.extend_from_slice(&crc.to_be_bytes());
+        frame
+    }
+
+    #[test]
+    fn read_ng_response_parses_a_frame_from_any_reader() {
+        let wire = response_frame(CMD_CEP_STATUS, 0, &[1, 2, 3]);
+        let resp = read_ng_response(&mut std::io::Cursor::new(wire)).expect("valid frame");
+        assert_eq!(resp.cmd, CMD_CEP_STATUS);
+        assert_eq!(resp.status, 0);
+        assert_eq!(resp.data, vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn read_ng_response_rejects_bad_magic_bad_crc_and_truncation() {
+        let mut bad_magic = response_frame(CMD_CEP_STATUS, 0, &[1]);
+        bad_magic[0] ^= 0xFF;
+        assert!(read_ng_response(&mut std::io::Cursor::new(bad_magic)).is_err());
+
+        let mut bad_crc = response_frame(CMD_CEP_STATUS, 0, &[1]);
+        let last = bad_crc.len() - 1;
+        bad_crc[last] ^= 0x55;
+        let err = read_ng_response(&mut std::io::Cursor::new(bad_crc)).err();
+        assert!(err.expect("crc error").to_string().contains("CRC mismatch"));
+
+        let mut cut = response_frame(CMD_CEP_STATUS, 0, &[1, 2, 3, 4]);
+        cut.truncate(RESPONSE_PREAMBLE_LEN + 2);
+        assert!(read_ng_response(&mut std::io::Cursor::new(cut)).is_err());
+    }
+
+    /// Serve one NG request on a loopback socket and answer with `reply`.
+    /// Returns the `tcp:` port string and the thread yielding the request seen.
+    fn fake_device(reply: Vec<u8>) -> (String, std::thread::JoinHandle<Vec<u8>>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = format!("tcp:127.0.0.1:{}", listener.local_addr().expect("addr").port());
+        let handle = std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            let (mut conn, _) = listener.accept().expect("accept");
+            // A request without payload is preamble + CRC.
+            let mut request = vec![0u8; COMMAND_PREAMBLE_LEN + POSTAMBLE_LEN];
+            conn.read_exact(&mut request).expect("read request");
+            conn.write_all(&reply).expect("write reply");
+            request
+        });
+        (port, handle)
+    }
+
+    #[tokio::test]
+    async fn ng_query_works_over_tcp() {
+        let (port, device) = fake_device(response_frame(CMD_CEP_STATUS, 0, &[7, 8]));
+        let data = query_cep_status_raw(&port, 115200).await.expect("query");
+        assert_eq!(data, vec![7, 8]);
+        let request = device.join().expect("device thread");
+        assert_eq!(request, build_ng_frame(CMD_CEP_STATUS, &[]));
+    }
+
+    #[tokio::test]
+    async fn ng_query_over_tcp_reports_a_rejected_command() {
+        let (port, device) = fake_device(response_frame(CMD_CEP_STATUS, -1, &[]));
+        let err = query_cep_status_raw(&port, 115200).await.err();
+        assert!(err.expect("rejection").to_string().contains("rejected"));
+        device.join().expect("device thread");
+    }
+
 }

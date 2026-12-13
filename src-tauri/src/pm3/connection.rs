@@ -18,6 +18,7 @@ use crate::pm3::output_parser::strip_ansi;
 use crate::probe::ng_protocol::{
     port_serial_lock, probe_device_capabilities, ProbeMethod, ProbeResult,
 };
+use crate::probe::transport;
 
 /// Payload emitted as `pm3-output` events for the live terminal panel.
 #[derive(Debug, Clone, Serialize)]
@@ -158,14 +159,12 @@ fn pm3_scope_names() -> Vec<&'static str> {
     names
 }
 
-/// Validates that a port string matches expected serial port patterns.
-/// Accepts COM1-COM256+ (Windows), /dev/ttyACM0-99, /dev/ttyUSB0-99 (Linux),
-/// and /dev/tty.usbmodem* or /dev/cu.usbmodem* (macOS; port enumeration
-/// returns both, and detection may pick either).
-static PORT_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(COM[1-9]\d*|/dev/tty(ACM|USB)\d{1,2}|/dev/(tty|cu)\.usbmodem\w+)$")
-        .expect("bad port regex")
-});
+/// Validates that a port string is a USB serial port (COM*, /dev/ttyACM*,
+/// /dev/ttyUSB*, /dev/tty.usbmodem*, /dev/cu.usbmodem*) or a `tcp:<host>:<port>` endpoint.
+/// The patterns live in `probe::transport`, shared with the direct NG queries.
+fn port_is_valid(port: &str) -> bool {
+    transport::is_valid_port(port)
+}
 
 /// Regex to extract device and client capability versions from the mismatch error.
 /// Matches: "Capabilities structure version sent by Proxmark3 is not the one expected by this client! (v13 != v11)"
@@ -280,7 +279,7 @@ async fn execute_pm3(
     tolerate_nonzero: bool,
 ) -> Result<String, AppError> {
     // Validate port format to prevent command injection via subprocess args
-    if !PORT_RE.is_match(port) {
+    if !port_is_valid(port) {
         return Err(AppError::CommandFailed(format!("Invalid port: {}", port)));
     }
 
@@ -305,6 +304,8 @@ async fn execute_pm3(
     // One PM3 process at a time per port. The sidecar path locks per-port inside
     // `run_binary_direct`; the scope-name spawns below lock per-port around each
     // spawn. Neither nests, so the shared `port_serial_lock` cannot deadlock.
+    // Network links (tcp:) are slower than USB: stretch the caller's timeout.
+    let wait = transport::scale_timeout(port, wait);
     // Start the clock BEFORE the binary lookup so the logged duration includes
     // spawn overhead. Without this a "slow" command and a "hung" command look
     // identical in the log.
@@ -1055,7 +1056,7 @@ impl Pm5Session {
 /// initial prompt. The caller is responsible for holding the per-port lock across
 /// the spawn (see `ManagedPm5Session::start`).
 pub async fn start_persistent_session(port: &str) -> Result<Pm5Session, AppError> {
-    if !PORT_RE.is_match(port) {
+    if !port_is_valid(port) {
         return Err(AppError::CommandFailed(format!("Invalid port: {port}")));
     }
 
@@ -1109,7 +1110,9 @@ pub async fn start_persistent_session(port: &str) -> Result<Pm5Session, AppError
         reader: BufReader::new(stdout),
         buffer: String::new(),
     };
-    session.wait_for_prompt(PM3_SESSION_PROMPT_TIMEOUT).await?;
+    session
+        .wait_for_prompt(transport::scale_timeout(port, PM3_SESSION_PROMPT_TIMEOUT))
+        .await?;
     Ok(session)
 }
 
@@ -1221,7 +1224,7 @@ where
     F: FnMut(&str),
 {
     // Validate port
-    if !PORT_RE.is_match(port) {
+    if !port_is_valid(port) {
         return Err(AppError::CommandFailed(format!("Invalid port: {}", port)));
     }
 
@@ -1232,6 +1235,8 @@ where
         ));
     }
 
+    // Network links (tcp:) are slower than USB: stretch the caller's timeout.
+    let timeout_secs = transport::scale_timeout(port, Duration::from_secs(timeout_secs)).as_secs();
     emit_output(app, &format!("pm3 --> {}", cmd), false);
 
     // Serialise this port with direct serial queries and one-shot command
@@ -1459,6 +1464,14 @@ pub async fn detect_device(app: &AppHandle) -> Result<(String, String, String), 
     for port in &candidates {
         emit_output(app, &format!("[=] Knocking on {}...", port), false);
 
+        // A switched-off BWM drops packets instead of refusing them, so the
+        // full probe would burn the tripled detect timeout on every scan.
+        // Skip an unreachable `tcp:` candidate after a short connect attempt.
+        if !network_port_reachable(port).await {
+            emit_output(app, &format!("[-] {} -- not reachable", port), false);
+            continue;
+        }
+
         match probe_port(app, port).await {
             Ok(output) => {
                 if let Some((model, firmware)) = parse_hw_version(&output) {
@@ -1531,10 +1544,11 @@ pub async fn detect_device(app: &AppHandle) -> Result<(String, String, String), 
 /// Uses DETECT_TIMEOUT (3s) instead of the full PM3_COMMAND_TIMEOUT (30s)
 /// so scanning 40 COM ports completes quickly.
 async fn probe_port(app: &AppHandle, port: &str) -> Result<String, AppError> {
+    let detect_timeout = transport::scale_timeout(port, DETECT_TIMEOUT);
     // Probe the port under the same per-port lock used by command execution and
     // direct serial queries. `detect_device` no longer holds a global lock, so a
     // probe of COM5 does not block a command on COM4.
-    let _port_guard = acquire_port_lock(port, DETECT_TIMEOUT).await?;
+    let _port_guard = acquire_port_lock(port, detect_timeout).await?;
 
     let scope_names = pm3_scope_names();
     let mut first_spawn_error: Option<AppError> = None;
@@ -1546,7 +1560,7 @@ async fn probe_port(app: &AppHandle, port: &str) -> Result<String, AppError> {
             .args(["-p", port, "-f", "-c", "hw version"])
             .output();
 
-        let output = match timeout(DETECT_TIMEOUT, output_future).await {
+        let output = match timeout(detect_timeout, output_future).await {
             Err(_) => {
                 // Port timed out -- likely no device. Skip to next port.
                 return Err(AppError::Timeout(format!(
@@ -1640,10 +1654,11 @@ pub async fn probe_device_with_fallback(
         }
     }
 
+    let detect_timeout = transport::scale_timeout(port, DETECT_TIMEOUT);
     // Layer 2: Spawn bundled client and capture stderr for capabilities mismatch
     // The Layer 1 probe above already released the per-port lock; take it again so
     // the fallback client spawn shares the exact same lock as direct serial I/O.
-    let _port_guard = acquire_port_lock(port, DETECT_TIMEOUT).await?;
+    let _port_guard = acquire_port_lock(port, detect_timeout).await?;
 
     let scope_names = pm3_scope_names();
     let mut first_spawn_error: Option<AppError> = None;
@@ -1655,7 +1670,7 @@ pub async fn probe_device_with_fallback(
             .args(["-p", port, "-f", "-c", "hw version"])
             .output();
 
-        let output = match timeout(DETECT_TIMEOUT, output_future).await {
+        let output = match timeout(detect_timeout, output_future).await {
             Err(_) => {
                 return Err(AppError::Timeout(format!(
                     "Port {} timed out during Layer 2 probe",
@@ -1730,6 +1745,25 @@ pub async fn probe_device_with_fallback(
     }))
 }
 
+/// Fast reachability gate for `tcp:` candidates (USB ports always pass).
+/// Name resolution is not covered by the connect timeout, so the whole check
+/// is bounded here as well; a host name gets `RESOLVE_TIMEOUT` on top, since
+/// mDNS lookups on macOS take several seconds.
+async fn network_port_reachable(port: &str) -> bool {
+    if !transport::is_network_port(port) {
+        return true;
+    }
+    let mut bound = transport::REACHABILITY_TIMEOUT * 2;
+    if transport::needs_name_resolution(port) {
+        bound += transport::RESOLVE_TIMEOUT;
+    }
+    let owned = port.to_string();
+    let check = tokio::task::spawn_blocking(move || {
+        transport::is_reachable(&owned, transport::REACHABILITY_TIMEOUT)
+    });
+    matches!(timeout(bound, check).await, Ok(Ok(true)))
+}
+
 fn build_port_candidates() -> Vec<String> {
     // Get available ports from serialport and score them
     let mut scored = Vec::new();
@@ -1747,11 +1781,22 @@ fn build_port_candidates() -> Vec<String> {
         scored = build_fallback_candidates();
     }
 
+    // Network devices cannot be enumerated. Ports named in PHOSPHOR_TCP_PORTS are
+    // tried first, since the user asked for them explicitly.
+    scored.extend(
+        transport::configured_tcp_ports()
+            .into_iter()
+            .map(|port| (TCP_CANDIDATE_SCORE, port)),
+    );
+
     // Sort by score descending (highest score first)
     scored.sort_by(|a, b| b.0.cmp(&a.0));
 
     scored.into_iter().map(|(_, port)| port).collect()
 }
+
+/// Score of a `tcp:` candidate: above every serial heuristic (max 10+50+30+30).
+const TCP_CANDIDATE_SCORE: u32 = 200;
 
 /// Score a port based on heuristics: prefer ACM over USB on Linux,
 /// lower-numbered COM ports on Windows, and known PM3 suffixes on macOS.

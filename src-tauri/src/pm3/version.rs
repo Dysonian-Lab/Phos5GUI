@@ -201,6 +201,11 @@ fn extract_base_version(version: &str) -> Option<String> {
 fn parse_model(output: &str) -> String {
     for line in output.lines() {
         let trimmed = line.trim();
+        // Client status lines ("[+] Using UART port tcp:Proxmark5.local:18888")
+        // can carry a host name with "Proxmark" in it; the model is never one.
+        if is_status_line(trimmed) {
+            continue;
+        }
         if (trimmed.contains("Prox") && trimmed.contains("RFID")) || trimmed.contains("Proxmark") {
             let cleaned = trimmed.trim_matches(|c: char| !c.is_alphanumeric() && c != ' ');
             if !cleaned.is_empty() {
@@ -209,6 +214,17 @@ fn parse_model(output: &str) -> String {
         }
     }
     "Proxmark3".to_string()
+}
+
+/// A client message line such as `[+] ...`, `[=] ...` or `[!!] ...`.
+fn is_status_line(line: &str) -> bool {
+    let Some(rest) = line.strip_prefix('[') else {
+        return false;
+    };
+    match rest.find(']') {
+        Some(end) => end > 0 && rest[..end].chars().all(|c| "+-=!#?".contains(c)),
+        None => false,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -427,5 +443,15 @@ OS......... Iceman/master/v4.20469-164-g0e95c62ad-suspect 2025-08-02 22:16:55 ef
             info.os_version
         );
         assert!(!info.versions_match, "should NOT match — different commits");
+    }
+
+    #[test]
+    fn model_ignores_host_names_in_status_lines() {
+        let out = "[+] Using UART port tcp:Proxmark5.local:18888\n\
+                   [+] Communicating with PM3 over FPC UART over TCP\n\
+                   [fpc|tcp|script] pm5 --> hw version\n\
+                    [ Proxmark5 ]\n";
+        assert_eq!(parse_model(out).trim(), "Proxmark5");
+        assert_eq!(parse_model("[=] tcp:proxmark-lab:18888\n"), "Proxmark3");
     }
 }
