@@ -653,7 +653,7 @@ mod tests {
         let script = std::fs::read_to_string(work.join("phos5gui-ng.lua")).unwrap_or_default();
         let _ = std::fs::remove_dir_all(&work);
         assert_eq!(result.expect("query"), vec![7, 8]);
-        assert_eq!(seen.trim(), "-p ble:Proxmark5 -f -l phos5gui-ng.lua -- 389 - 6000");
+        assert_eq!(seen.trim(), "--incognito -p ble:Proxmark5 -f -l phos5gui-ng.lua -- 389 - 6000");
         assert!(script.contains("core.SendCommandNG"));
     }
 

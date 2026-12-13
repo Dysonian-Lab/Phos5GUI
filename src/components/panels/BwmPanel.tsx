@@ -27,20 +27,32 @@ export function BwmPanel({ port, canAccessBwm, pollIntervalMs = 5000 }: BwmPanel
   const [pollingEnabled, setPollingEnabled] = useState<boolean>(true);
   const [wifiOpen, setWifiOpen] = useState<boolean>(false);
   const [pairingOpen, setPairingOpen] = useState<boolean>(false);
-  const requestSeq = useRef(0);
+  // `generation` changes only when the port or the capability does, and an
+  // answer is dropped only if it belongs to an older generation. It used to
+  // change on every poll, so over a slow link (an answer takes longer than the
+  // poll interval, as over Wi-Fi) each answer was already stale on arrival and
+  // the panel never showed a value. `inFlightGeneration` keeps polls from
+  // overlapping: a tick or a REFRESH while a query is still running waits for it.
+  const generation = useRef(0);
+  const inFlightGeneration = useRef<number | null>(null);
 
   const fetchStatus = useCallback(
     async (manual = false) => {
       if (!canAccessBwm || !port) return;
-      const seq = ++requestSeq.current;
+      const gen = generation.current;
+      if (inFlightGeneration.current === gen) {
+        if (manual) setLoading(true); // cleared when the running query ends
+        return;
+      }
+      inFlightGeneration.current = gen;
       if (manual) setLoading(true);
-      setError(null);
       try {
         const result = await invoke<BwmBatteryStatus>('get_bwm_battery_status', { port });
-        if (seq !== requestSeq.current) return;
+        if (gen !== generation.current) return;
+        setError(null);
         setStatus(result);
       } catch (err) {
-        if (seq !== requestSeq.current) return;
+        if (gen !== generation.current) return;
         const message =
           typeof err === 'string'
             ? err
@@ -49,14 +61,15 @@ export function BwmPanel({ port, canAccessBwm, pollIntervalMs = 5000 }: BwmPanel
               : JSON.stringify(err);
         setError(message);
       } finally {
-        if (seq === requestSeq.current) setLoading(false);
+        if (inFlightGeneration.current === gen) inFlightGeneration.current = null;
+        if (gen === generation.current) setLoading(false);
       }
     },
     [canAccessBwm, port],
   );
 
   useEffect(() => {
-    requestSeq.current += 1; // invalidate in-flight responses
+    generation.current += 1; // answers to the previous port or capability are dropped
     setStatus(null);
     setError(null);
     setLoading(false);

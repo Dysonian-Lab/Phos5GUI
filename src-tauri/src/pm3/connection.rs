@@ -28,24 +28,27 @@ pub struct Pm3OutputPayload {
     pub is_error: bool,
 }
 
+/// The non-empty, trimmed lines the terminal panel gets for `text`.
+fn terminal_lines(text: &str) -> Vec<String> {
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+fn emit_to_terminal(app: &AppHandle, text: &str, is_error: bool) {
+    for text in terminal_lines(text) {
+        let _ = app.emit("pm3-output", Pm3OutputPayload { text, is_error });
+    }
+}
+
 /// Emit raw PM3 output to the frontend terminal panel AND write to debug log.
 pub fn emit_output(app: &AppHandle, text: &str, is_error: bool) {
     // The client echoes the command line it runs, and `pm5 bwm wifi on` carries a
     // password: nothing may reach the terminal panel or the log with it.
     let text = &crate::logging::redact_secrets(text);
-    for line in text.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let _ = app.emit(
-            "pm3-output",
-            Pm3OutputPayload {
-                text: trimmed.to_string(),
-                is_error,
-            },
-        );
-    }
+    emit_to_terminal(app, text, is_error);
     // Append to the SESSION log rather than writing a file per chunk.
     //
     // The previous implementation created a NEW numbered file for every output
@@ -64,6 +67,15 @@ pub fn emit_output(app: &AppHandle, text: &str, is_error: bool) {
         if is_error { "[stderr] " } else { "[out]    " },
         text.trim_end()
     ));
+}
+
+/// Show the output of a command in the terminal panel, without a second copy
+/// in the session log: `execute_pm3` has already written it there, verbatim,
+/// in the command's raw output block (`logging::command`). Going through
+/// `emit_output` as well made the log show every command's output twice, as
+/// if it had been sent twice.
+pub fn emit_command_output(app: &AppHandle, text: &str) {
+    emit_to_terminal(app, &crate::logging::redact_secrets(text), false);
 }
 
 /// Maximum time to wait for a PM3 subprocess to complete (30 seconds).
@@ -141,6 +153,23 @@ const LONG_COMMAND_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 /// normal command timeout so scanning 40 COM ports doesn't take 20 minutes.
 /// A real PM3 responds to `hw version` in well under 2 seconds on a live port.
 const DETECT_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// Probe timeout of a `ble:` candidate. The first connect after BLE pairing was
+/// turned on makes the system ask for the BWM's passkey, and the client waits
+/// for it: with the tripled `DETECT_TIMEOUT` (9 s) detection gave up while the
+/// user was still typing it. Only a `ble:` port that is actually configured is
+/// affected, and it is tried last, after USB and `tcp:`, so everything else
+/// keeps its short timeout.
+const BLE_DETECT_TIMEOUT: Duration = Duration::from_secs(45);
+
+/// Probe timeout for `port` during device detection.
+fn detect_timeout_for(port: &str) -> Duration {
+    if transport::is_ble_port(port) {
+        BLE_DETECT_TIMEOUT
+    } else {
+        transport::scale_timeout(port, DETECT_TIMEOUT)
+    }
+}
 
 /// Returns the ordered list of Tauri shell scope names to try when spawning the
 /// PM3 binary. The first entry (`"proxmark3"`) resolves via PATH; subsequent
@@ -268,7 +297,7 @@ pub async fn run_t55xx_memory_command(
     emit_output(app, &format!("pm3 --> {}", chained), false);
     match execute_pm3(app, port, &chained, PM3_COMMAND_TIMEOUT, true).await {
         Ok(output) => {
-            emit_output(app, &output, false);
+            emit_command_output(app, &output);
             Ok(output)
         }
         Err(e) => {
@@ -300,16 +329,74 @@ fn needs_incognito(cmd: &str) -> bool {
 /// order, and with `-f --incognito` a log file is still created (checked on
 /// hardware). Every one-shot spawn builds its arguments here, so
 /// no path can forget it.
-pub(crate) fn one_shot_args<'a>(port: &'a str, cmd: &'a str) -> Vec<&'a str> {
+///
+/// A `tcp:` host name that was resolved before goes in as its address
+/// (`transport::client_port`), so the client does not look it up again.
+pub(crate) fn one_shot_args(port: &str, cmd: &str) -> Vec<String> {
     let mut args = Vec::with_capacity(6);
     if needs_incognito(cmd) {
-        args.push("--incognito");
+        args.push("--incognito".to_string());
     }
-    args.extend(["-p", port, "-f", "-c", cmd]);
+    args.extend([
+        "-p".to_string(),
+        transport::client_port(port),
+        "-f".to_string(),
+        "-c".to_string(),
+        cmd.to_string(),
+    ]);
     args
 }
 
+/// Resolve the host name of a `tcp:` port, once per app start, before a client
+/// is spawned for it (a no-op for everything else and when it is cached
+/// already). The lookup blocks for seconds on an mDNS name, so it runs on the
+/// blocking pool and is bounded; if it fails the client gets the name and
+/// resolves it itself, as before.
+pub(crate) async fn warm_port(port: &str) {
+    if !transport::needs_name_resolution(port) {
+        return;
+    }
+    let owned = port.to_string();
+    let lookup = tokio::task::spawn_blocking(move || transport::warm_resolution(&owned));
+    let _ = timeout(transport::RESOLVE_TIMEOUT * 2, lookup).await;
+}
+
+/// After a failed command: has the device moved to another address? If its
+/// cached address no longer accepts connections and the name now resolves to
+/// something else, true: the command may be run once more.
+async fn address_changed_after_failure(port: &str) -> bool {
+    if !transport::needs_name_resolution(port) {
+        return false;
+    }
+    let owned = port.to_string();
+    let check = tokio::task::spawn_blocking(move || {
+        transport::refresh_if_unreachable(&owned, transport::REACHABILITY_TIMEOUT)
+    });
+    matches!(
+        timeout(transport::RESOLVE_TIMEOUT * 2, check).await,
+        Ok(Ok(true))
+    )
+}
+
 async fn execute_pm3(
+    app: &AppHandle,
+    port: &str,
+    cmd: &str,
+    wait: Duration,
+    tolerate_nonzero: bool,
+) -> Result<String, AppError> {
+    warm_port(port).await;
+    let result = execute_pm3_once(app, port, cmd, wait, tolerate_nonzero).await;
+    // A failure may just be a stale address (DHCP). Only if the address the
+    // client was given no longer answers, and the name now points elsewhere,
+    // run the command once more; any other failure is returned as it is.
+    if result.is_err() && address_changed_after_failure(port).await {
+        return execute_pm3_once(app, port, cmd, wait, tolerate_nonzero).await;
+    }
+    result
+}
+
+async fn execute_pm3_once(
     app: &AppHandle,
     port: &str,
     cmd: &str,
@@ -737,7 +824,7 @@ pub async fn run_command_with_timeout(
     emit_output(app, &format!("pm3 --> {}", cmd), false);
     match execute_pm3(app, port, cmd, wait, false).await {
         Ok(output) => {
-            emit_output(app, &output, false);
+            emit_command_output(app, &output);
             Ok(output)
         }
         Err(e) => {
@@ -801,7 +888,7 @@ pub async fn run_command_quick(app: &AppHandle, port: &str, cmd: &str) -> Result
     emit_output(app, &format!("pm3 --> {} (quick)", cmd), false);
     match execute_pm3(app, port, cmd, DETECT_COMMAND_TIMEOUT, false).await {
         Ok(output) => {
-            emit_output(app, &output, false);
+            emit_command_output(app, &output);
             Ok(output)
         }
         Err(e) => {
@@ -844,7 +931,7 @@ pub async fn run_search_command(
     // `hf search` are full-spectrum sweeps that legitimately take ~11s.
     match execute_pm3(app, port, cmd, SEARCH_COMMAND_TIMEOUT, true).await {
         Ok(output) => {
-            emit_output(app, &output, false);
+            emit_command_output(app, &output);
             Ok(output)
         }
         Err(e) => {
@@ -1129,7 +1216,7 @@ pub async fn start_persistent_session(port: &str) -> Result<Pm5Session, AppError
         })?;
         cmd.current_dir(dir);
     }
-    cmd.arg(port)
+    cmd.arg(transport::client_port(port))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -1215,6 +1302,11 @@ pub async fn send_interactive_command(
 /// `send` serialises commands through the inner async mutex.
 pub struct ManagedPm5Session {
     session: Arc<tokio::sync::Mutex<Option<Pm5Session>>>,
+    /// `transport::lock_key` of the port the session's client has open. The
+    /// port lock is only held while spawning, so while a session runs the lock
+    /// is free although the client owns the link; direct NG writers (the card
+    /// blink) check this instead.
+    active_port: Mutex<Option<String>>,
 }
 
 /// Longest an NG query waits for the session: a command that is running
@@ -1241,6 +1333,18 @@ impl crate::probe::client_ng::SessionSender for SessionRelay {
             AppError::Timeout("The PM5 session did not answer the NG query in time".into())
         })?
     }
+
+    fn try_send(&self, line: &str) -> Result<Option<String>, AppError> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let session = self.session.clone();
+        let line = line.to_string();
+        self.runtime.spawn(async move {
+            let _ = tx.send(try_send_to_session(&session, &line).await);
+        });
+        rx.recv_timeout(SESSION_RELAY_TIMEOUT).map_err(|_| {
+            AppError::Timeout("The PM5 session did not answer the blink in time".into())
+        })?
+    }
 }
 
 /// Give the BLE link back: no session holds it any more, so one-shot clients
@@ -1258,6 +1362,25 @@ async fn send_to_session(
     cmd: &str,
 ) -> Result<String, AppError> {
     let mut guard = session.lock().await;
+    run_in_session(&mut guard, cmd).await
+}
+
+/// `send_to_session` without waiting: `Ok(None)` if the session is busy with
+/// another command.
+async fn try_send_to_session(
+    session: &tokio::sync::Mutex<Option<Pm5Session>>,
+    cmd: &str,
+) -> Result<Option<String>, AppError> {
+    let Ok(mut guard) = session.try_lock() else {
+        return Ok(None);
+    };
+    run_in_session(&mut guard, cmd).await.map(Some)
+}
+
+async fn run_in_session(
+    guard: &mut tokio::sync::MutexGuard<'_, Option<Pm5Session>>,
+    cmd: &str,
+) -> Result<String, AppError> {
     let active = guard.as_mut().ok_or_else(|| {
         AppError::CommandFailed("No active PM5 session. Start one first.".into())
     })?;
@@ -1273,7 +1396,19 @@ impl ManagedPm5Session {
     pub fn new() -> Self {
         Self {
             session: Arc::new(tokio::sync::Mutex::new(None)),
+            active_port: Mutex::new(None),
         }
+    }
+
+    /// Whether a session's client has `port` open.
+    pub fn is_active_on(&self, port: &str) -> bool {
+        let active = self.active_port.lock().unwrap_or_else(|e| e.into_inner());
+        active.as_deref() == Some(transport::lock_key(port).as_str())
+    }
+
+    fn set_active_port(&self, port: Option<&str>) {
+        *self.active_port.lock().unwrap_or_else(|e| e.into_inner()) =
+            port.map(transport::lock_key);
     }
 
     /// Start (or replace) the interactive session for `port`.
@@ -1288,7 +1423,18 @@ impl ManagedPm5Session {
             release_ble_link();
         }
         let _port_guard = acquire_port_lock(port, PM3_COMMAND_TIMEOUT).await?;
-        let session = start_persistent_session(port).await?;
+        warm_port(port).await;
+        let session = match start_persistent_session(port).await {
+            Ok(session) => session,
+            // Stale address after a DHCP change: one more try with the new one.
+            Err(e) => {
+                if address_changed_after_failure(port).await {
+                    start_persistent_session(port).await?
+                } else {
+                    return Err(e);
+                }
+            }
+        };
         let mut guard = self.session.lock().await;
         if let Some(old) = guard.take() {
             old.stop().await;
@@ -1306,6 +1452,7 @@ impl ManagedPm5Session {
         } else {
             release_ble_link();
         }
+        self.set_active_port(Some(port));
         Ok(())
     }
 
@@ -1320,6 +1467,7 @@ impl ManagedPm5Session {
             session.stop().await;
         }
         release_ble_link();
+        self.set_active_port(None);
     }
 }
 
@@ -1368,6 +1516,7 @@ where
 
     // Network links (tcp:) are slower than USB: stretch the caller's timeout.
     let timeout_secs = transport::scale_timeout(port, Duration::from_secs(timeout_secs)).as_secs();
+    warm_port(port).await;
     emit_output(app, &format!("pm3 --> {}", cmd), false);
 
     // Serialise this port with direct serial queries and one-shot command
@@ -1411,7 +1560,8 @@ fn spawn_pm3(
     port: &str,
     cmd: &str,
 ) -> Result<(tauri::async_runtime::Receiver<CommandEvent>, CommandChild), AppError> {
-    let args = ["-p", port, "-f", "-c", cmd];
+    let client_port = transport::client_port(port);
+    let args = ["-p", client_port.as_str(), "-f", "-c", cmd];
 
     // Try direct binary spawn first (Tauri's externalBin places binary in same dir as executable)
     // This uses std::process::Command with CREATE_NO_WINDOW to suppress console popups
@@ -1603,6 +1753,18 @@ pub async fn detect_device(app: &AppHandle) -> Result<(String, String, String), 
             continue;
         }
 
+        if transport::is_ble_port(port) {
+            emit_output(
+                app,
+                &format!(
+                    "[=] {} -- waiting up to {} s. If macOS asks for the BWM's passkey, enter it: the connection continues.",
+                    port,
+                    BLE_DETECT_TIMEOUT.as_secs()
+                ),
+                false,
+            );
+        }
+
         match probe_port(app, port).await {
             Ok(output) => {
                 if let Some((model, firmware)) = parse_hw_version(&output) {
@@ -1657,17 +1819,25 @@ pub async fn detect_device(app: &AppHandle) -> Result<(String, String, String), 
     }
 
     emit_output(app, "[!!] No Proxmark3 found.", true);
-    emit_output(
-        app,
-        "[=] Try a different USB cable (some are charge-only)",
-        false,
-    );
-    emit_output(app, "[=] Check Device Manager for a COM port", false);
-    emit_output(
-        app,
-        "[=] PM3 Easy: may need CH340 driver (wch-ic.com)",
-        false,
-    );
+    // USB hints only where USB is tried; the Windows ones only on Windows.
+    if candidates.iter().any(|p| !transport::is_wireless_port(p)) {
+        emit_output(
+            app,
+            "[=] Try a different USB cable (some are charge-only)",
+            false,
+        );
+        if cfg!(windows) {
+            emit_output(app, "[=] Check Device Manager for a COM port", false);
+            emit_output(
+                app,
+                "[=] PM3 Easy: may need CH340 driver (wch-ic.com)",
+                false,
+            );
+        }
+    }
+    for hint in transport::wireless_hints(&candidates) {
+        emit_output(app, &format!("[=] {hint}"), false);
+    }
     Err(AppError::DeviceNotFound)
 }
 
@@ -1675,7 +1845,7 @@ pub async fn detect_device(app: &AppHandle) -> Result<(String, String, String), 
 /// Uses DETECT_TIMEOUT (3s) instead of the full PM3_COMMAND_TIMEOUT (30s)
 /// so scanning 40 COM ports completes quickly.
 async fn probe_port(app: &AppHandle, port: &str) -> Result<String, AppError> {
-    let detect_timeout = transport::scale_timeout(port, DETECT_TIMEOUT);
+    let detect_timeout = detect_timeout_for(port);
     // Probe the port under the same per-port lock used by command execution and
     // direct serial queries. `detect_device` no longer holds a global lock, so a
     // probe of COM5 does not block a command on COM4.
@@ -1688,7 +1858,7 @@ async fn probe_port(app: &AppHandle, port: &str) -> Result<String, AppError> {
         let output_future = app
             .shell()
             .command(scope_name)
-            .args(["-p", port, "-f", "-c", "hw version"])
+            .args(["-p", transport::client_port(port).as_str(), "-f", "-c", "hw version"])
             .output();
 
         let output = match timeout(detect_timeout, output_future).await {
@@ -1785,7 +1955,7 @@ pub async fn probe_device_with_fallback(
         }
     }
 
-    let detect_timeout = transport::scale_timeout(port, DETECT_TIMEOUT);
+    let detect_timeout = detect_timeout_for(port);
     // Layer 2: Spawn bundled client and capture stderr for capabilities mismatch
     // The Layer 1 probe above already released the per-port lock; take it again so
     // the fallback client spawn shares the exact same lock as direct serial I/O.
@@ -1798,7 +1968,7 @@ pub async fn probe_device_with_fallback(
         let output_future = app
             .shell()
             .command(scope_name)
-            .args(["-p", port, "-f", "-c", "hw version"])
+            .args(["-p", transport::client_port(port).as_str(), "-f", "-c", "hw version"])
             .output();
 
         let output = match timeout(detect_timeout, output_future).await {
@@ -1916,7 +2086,11 @@ fn build_port_candidates() -> Vec<String> {
     // PHOSPHOR_TCP_PORTS are only a fallback: a PM5 that answers on USB is
     // faster and needs no mDNS lookup, so `tcp:` ones come after the USB
     // ports and `ble:` ones last.
-    order_candidates(scored, transport::configured_tcp_ports())
+    // `--port` on the command line goes first of all.
+    transport::prefer_cli_ports(
+        &transport::cli_ports(),
+        order_candidates(scored, transport::configured_tcp_ports()),
+    )
 }
 
 /// Detection order: serial ports by score, then `tcp:`, then `ble:` ports.
@@ -2355,9 +2529,9 @@ mod tests {
     use super::{
         friendly_exit_code, interpret_pm3_result, is_banner_only, is_card_dependent,
         is_safe_pm3_command_chain, is_t55xx_memory_cmd, pm3_error_line, rejected_command,
-        validate_interactive_command,
+        validate_interactive_command, ManagedPm5Session,
     };
-    use super::{acquire_port_lock, enumerated_or_fallback, only_probeable_ports, order_candidates, port_is_valid, wireless_candidate_score};
+    use super::{acquire_port_lock, detect_timeout_for, BLE_DETECT_TIMEOUT, DETECT_TIMEOUT, enumerated_or_fallback, only_probeable_ports, order_candidates, port_is_valid, wireless_candidate_score};
     use crate::probe::transport;
     use std::time::Duration;
 
@@ -2399,6 +2573,16 @@ mod tests {
         for bad in ["ble:", "BLE:Proxmark5", "ble:-Proxmark5", "ble:Prox mark", "ble:a;ls", "ble:a\nb"] {
             assert!(!port_is_valid(bad), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn only_a_ble_port_gets_the_long_detect_timeout() {
+        use std::time::Duration;
+        assert_eq!(detect_timeout_for("ble:Proxmark5"), BLE_DETECT_TIMEOUT);
+        assert!(BLE_DETECT_TIMEOUT >= Duration::from_secs(30));
+        // USB and tcp: keep their short probe timeouts.
+        assert_eq!(detect_timeout_for("/dev/cu.usbmodem1101"), DETECT_TIMEOUT);
+        assert!(detect_timeout_for("tcp:Proxmark5.local:18888") < BLE_DETECT_TIMEOUT);
     }
 
     #[test]
@@ -2497,11 +2681,31 @@ mod tests {
     }
 
     #[test]
+    fn session_reports_the_port_its_client_has_open() {
+        let session = ManagedPm5Session::new();
+        assert!(!session.is_active_on("/dev/ttyACM0"));
+        session.set_active_port(Some("/dev/ttyACM0"));
+        assert!(session.is_active_on("/dev/ttyACM0"));
+        assert!(!session.is_active_on("/dev/ttyACM1"));
+        session.set_active_port(Some("tcp:PM5.local:18888"));
+        assert!(session.is_active_on("tcp:pm5.LOCAL:18888"));
+        assert!(!session.is_active_on("/dev/ttyACM0"));
+        session.set_active_port(None);
+        assert!(!session.is_active_on("tcp:pm5.local:18888"));
+    }
+
+    #[test]
     fn interactive_command_rejects_embedded_newlines() {
         assert!(validate_interactive_command("hw version").is_ok());
         assert!(validate_interactive_command("lf t55xx detect").is_ok());
         assert!(validate_interactive_command("hw version\nlf search").is_err());
         assert!(validate_interactive_command("hw version\r\n").is_err());
+    }
+
+    #[test]
+    fn terminal_lines_drop_blank_lines_and_trim() {
+        assert_eq!(super::terminal_lines("  a \n\n\t\n b\r\n"), ["a", "b"]);
+        assert!(super::terminal_lines("\n  \n").is_empty());
     }
 
     /// Verbatim PM3 output for `lf t55xx danger raw`. Exit code 0.
