@@ -103,6 +103,16 @@ fn firmware_dirs(variant: Pm5Variant) -> Vec<PathBuf> {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             dirs.push(dir.join("firmware").join("pm5").join(variant.as_str()));
+            // The bundle's resources without TAURI_RESOURCE_DIR: a macOS
+            // .app (Contents/MacOS -> Contents/Resources).
+            #[cfg(target_os = "macos")]
+            dirs.push(
+                dir.join("..")
+                    .join("Resources")
+                    .join("firmware")
+                    .join("pm5")
+                    .join(variant.as_str()),
+            );
         }
     }
 

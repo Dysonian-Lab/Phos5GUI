@@ -14,6 +14,7 @@ use crate::pm5::capabilities::{
     evaluate_capabilities, VersionMatchStatus, CLIENT_CAPABILITIES_VERSION,
 };
 use crate::probe::ng_protocol::ProbeMethod;
+use crate::probe::transport;
 
 // ---------------------------------------------------------------------------
 // State — holds the running flash child process (if any) for cancellation
@@ -72,8 +73,10 @@ const VALID_VARIANTS: &[&str] = &[
     "pm5-bwm",
 ];
 
+// USB ports only: this regex is deliberately NOT extended with tcp: because
+// everything that uses it flashes firmware.
 static PORT_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(COM[1-9]\d*|/dev/tty(ACM|USB)\d{1,2}|/dev/tty\.usbmodem\w+)$")
+    Regex::new(r"^(COM[1-9]\d*|/dev/tty(ACM|USB)\d{1,2}|/dev/(tty|cu)\.usbmodem\w+)$")
         .expect("bad port regex")
 });
 
@@ -130,9 +133,13 @@ pub async fn flash_pm5_firmware(
     port: String,
     variant: String,
 ) -> Result<(), String> {
+    // Say why a tcp: port is refused instead of calling it an invalid port.
+    transport::require_usb_for_flashing(&port, "Firmware flashing").map_err(|e| e.to_string())?;
     if !PORT_RE.is_match(&port) {
         return Err(format!("Invalid port: {}", port));
     }
+    // The firmware changes: the kept capabilities probe is stale from here on.
+    let _probe_cache = connection::ProbeCacheGuard::new(&port);
 
     let variant = variant.to_lowercase();
     if variant != "standard" && variant != "bwm" {
@@ -352,9 +359,13 @@ pub async fn flash_firmware(
     }
 
     // Validate port
+    // Say why a tcp: port is refused instead of calling it an invalid port.
+    transport::require_usb_for_flashing(&port, "Firmware flashing")?;
     if !PORT_RE.is_match(&port) {
         return Err(AppError::CommandFailed(format!("Invalid port: {}", port)));
     }
+    // The firmware is about to change: the kept capabilities probe is stale.
+    connection::invalidate_probe_cache(&port);
 
     // Validate hardware variant (prevent path traversal)
     if !VALID_VARIANTS.contains(&hardware_variant.as_str()) {

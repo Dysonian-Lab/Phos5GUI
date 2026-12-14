@@ -1,4 +1,5 @@
-﻿pub mod bwm;
+﻿pub mod ble_pairing;
+pub mod bwm;
 pub mod capabilities;
 pub mod cep;
 pub mod commands;
@@ -9,3 +10,4 @@ pub mod hardware;
 pub mod rgb_power;
 pub mod update_pipeline;
 pub mod version;
+pub mod wifi;

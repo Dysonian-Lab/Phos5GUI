@@ -4,7 +4,7 @@
 
 import { setup, assign, fromPromise } from 'xstate';
 import { invoke } from '@tauri-apps/api/core';
-import type { VersionMatchStatus } from '../components/modals';
+import { toVersionMatchStatus, type VersionMatchStatus } from '../components/modals';
 
 function stripSystemPaths(msg: string): string {
   return msg.replace(/[A-Z]:\\[\w\\.-]+/gi, '[path]').replace(/\/(?:home|Users|tmp|var)\/[\w/.-]+/g, '[path]');
@@ -75,7 +75,7 @@ export const connectionMachine = setup({
     evaluateVersion: fromPromise<VersionMatchStatus, ConnectionContext>(async ({ input }) => {
       if (!input.port) throw new Error('No device port available');
       // Invoke Rust backend strict version comparison
-      return invoke<VersionMatchStatus>('evaluate_version_match', { port: input.port });
+      return toVersionMatchStatus(await invoke<unknown>('evaluate_version_match', { port: input.port }));
     }),
     flashFirmware: fromPromise<void, ConnectionContext & { variant?: string }>(async ({ input }) => {
       if (!input.port) throw new Error('No device port available');

@@ -4,6 +4,7 @@ use tauri::{AppHandle, State};
 use crate::error::AppError;
 use crate::logging;
 use crate::pm3::connection;
+use crate::probe::transport;
 use crate::state::{WizardAction, WizardMachine, WizardState};
 
 /// Pull `CAPABILITIES_VERSION` out of the `hw version` banner.
@@ -35,6 +36,8 @@ pub async fn detect_device(
 
     match connection::detect_device(&app).await {
         Ok((port, model, firmware)) => {
+            // A new connection: ask the device for its capabilities again.
+            connection::invalidate_probe_cache(&port);
             // Record the device identity once per connection. This is the single
             // most valuable line in the whole log: "which build, which device,
             // which firmware" is otherwise unanswerable from a bug report, and
@@ -72,9 +75,18 @@ pub async fn detect_device(
                         .to_string()
                 }
                 AppError::DeviceNotFound => {
-                    "No Proxmark3 responded. If your device has a PC mode (iCopy-X and \
-                     similar), switch it to PC mode first, then reconnect and retry."
-                        .to_string()
+                    // A wireless port in play: say what applies to it, not the
+                    // USB-side advice (PC mode, Windows driver steps).
+                    let mut ports = transport::cli_ports();
+                    ports.extend(transport::configured_tcp_ports());
+                    let hints = transport::wireless_hints(&ports);
+                    if hints.is_empty() {
+                        "No Proxmark3 responded. If your device has a PC mode (iCopy-X and \
+                         similar), switch it to PC mode first, then reconnect and retry."
+                            .to_string()
+                    } else {
+                        format!("No Proxmark3 responded. {}", hints.join(" "))
+                    }
                 }
                 _ => "No Proxmark3 device found. Check your USB connection.".to_string(),
             };

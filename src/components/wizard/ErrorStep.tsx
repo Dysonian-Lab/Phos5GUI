@@ -31,19 +31,31 @@ function getRetryLabel(action: RecoveryAction | null | undefined, source?: strin
   }
 }
 
+const IS_WINDOWS = typeof navigator !== 'undefined' && /Windows/i.test(navigator.userAgent);
+
+// USB hints; the driver and antivirus steps only exist on Windows.
 const DETECT_HINTS = [
   'Try a different USB cable (some cables are charge-only)',
-  'Check Device Manager for a COM port (Ports section)',
-  'PM3 Easy may need CH340 driver — download from wch-ic.com',
-  'Antivirus may block proxmark3.exe — add it to exceptions',
+  ...(IS_WINDOWS
+    ? [
+        'Check Device Manager for a COM port (Ports section)',
+        'PM3 Easy may need CH340 driver — download from wch-ic.com',
+        'Antivirus may block proxmark3.exe — add it to exceptions',
+      ]
+    : []),
 ];
+
+// The backend puts its own "Wi-Fi: ..." / "BLE: ..." hints into the message when
+// a wireless port was tried; USB advice would only mislead there.
+const WIRELESS_HINT_RE = /(^|\s)(Wi-Fi|BLE):/;
 
 export function ErrorStep({ message, recoverable, recoveryAction, errorSource, onRetry, onRetryWrite, onBack, onReset }: ErrorStepProps) {
   const sfx = useSfx();
 
   const displayMessage = message || 'An unexpected error occurred.';
   const retryLabel = getRetryLabel(recoveryAction, errorSource);
-  const showDetectHints = errorSource === 'detect' && !message?.includes('firmware');
+  const showDetectHints =
+    errorSource === 'detect' && !message?.includes('firmware') && !WIRELESS_HINT_RE.test(message ?? '');
   // A write/blank failure gets a dedicated retry that re-attempts the write with
   // the source card intact. Every other recoverable failure keeps the generic
   // retry path.

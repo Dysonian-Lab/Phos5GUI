@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-import type { VersionMatchStatus } from '../components/modals';
+import { toVersionMatchStatus, type VersionMatchStatus } from '../components/modals';
 
 export type Pm5FirmwareVariant = 'standard' | 'bwm';
 
@@ -58,7 +58,7 @@ export function useVersionMediation(): UseVersionMediationReturn {
     setIsProcessing(true);
     setErrorMessage(null);
     try {
-      const result = await invoke<VersionMatchStatus>('evaluate_version_match', { port });
+      const result = toVersionMatchStatus(await invoke<unknown>('evaluate_version_match', { port }));
       setStatus(result);
 
       if (typeof result === 'object' && result !== null) {

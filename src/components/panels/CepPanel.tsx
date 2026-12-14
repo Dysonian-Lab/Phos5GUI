@@ -4,9 +4,7 @@ import { TerminalPanel } from '../shared/TerminalPanel';
 
 export interface CepStatus {
   connected: boolean;
-  baudrate: number;
-  rx_count: number;
-  tx_count: number;
+  fw_version: string;
 }
 
 export interface CepPanelProps {
@@ -163,9 +161,6 @@ export function CepPanel({ port, canAccessCep, pollIntervalMs = 5000 }: CepPanel
               >
                 {status.connected ? 'CONNECTED' : 'DISCONNECTED'}
               </span>
-              <span style={{ color: 'var(--green-dim)', fontSize: '12px' }}>
-                {status.baudrate} bps
-              </span>
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '4px 12px', fontSize: '12px' }}>
@@ -173,12 +168,8 @@ export function CepPanel({ port, canAccessCep, pollIntervalMs = 5000 }: CepPanel
               <span style={{ color: status.connected ? 'var(--green-bright)' : 'var(--amber)' }}>
                 {status.connected ? 'CONNECTED' : 'DISCONNECTED'}
               </span>
-              <span style={{ color: 'var(--green-dim)' }}>BAUDRATE</span>
-              <span>{status.baudrate} bps</span>
-              <span style={{ color: 'var(--green-dim)' }}>RX COUNT</span>
-              <span>{status.rx_count}</span>
-              <span style={{ color: 'var(--green-dim)' }}>TX COUNT</span>
-              <span>{status.tx_count}</span>
+              <span style={{ color: 'var(--green-dim)' }}>FIRMWARE</span>
+              <span>{status.fw_version || 'N/A'}</span>
             </div>
           </div>
         )}
