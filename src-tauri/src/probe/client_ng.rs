@@ -86,6 +86,12 @@ print(string.format('PM5NG %d %d %d %s', u16(1), s8(9), s8(10), data))
 /// the frame is even sent. Added to the caller's reply timeout.
 const CONNECT_ALLOWANCE: Duration = Duration::from_secs(20);
 
+/// Most payload bytes one relayed frame can carry. The client's Lua binding
+/// (`core.SendCommandNG`, `l_SendCommandNG` in `client/src/scripting.c`) reads
+/// the payload from a hex string and cuts it at 1024 characters, so a longer
+/// payload would be sent truncated and never get a reply.
+pub const MAX_PAYLOAD_LEN: usize = 512;
+
 /// One frame to relay.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Request {
@@ -139,6 +145,18 @@ pub fn session_command(request: &Request) -> String {
         payload_arg(&request.payload),
         request.wait.as_millis()
     )
+}
+
+/// Refuses a payload the client cannot relay whole, naming the limit.
+fn check_payload_len(cmd: u16, len: usize) -> Result<(), AppError> {
+    if len > MAX_PAYLOAD_LEN {
+        return Err(AppError::CommandFailed(format!(
+            "NG command 0x{cmd:04X} carries {len} payload bytes; over a BLE link at most \
+             {MAX_PAYLOAD_LEN} can be relayed (the client cuts the hex string at 1024 \
+             characters), so it was not sent"
+        )));
+    }
+    Ok(())
 }
 
 fn payload_arg(payload: &[u8]) -> String {
@@ -540,6 +558,9 @@ impl ClientNgStream {
     }
 
     fn exchange(&mut self, cmd: u16, payload: Vec<u8>) -> Result<(), AppError> {
+        // Refuse before anything is started or sent: the client would cut the
+        // payload silently and the caller would wait for its timeout.
+        check_payload_len(cmd, payload.len())?;
         let request = Request {
             cmd,
             payload,
@@ -1048,6 +1069,48 @@ mod tests {
     #[test]
     fn only_ble_ports_are_blinked_over_the_client() {
         assert!(blink_with("/dev/ttyACM0", &blink_params(), None, |_, _| Ok(String::new())).is_err());
+    }
+
+    #[test]
+    fn a_payload_of_512_bytes_is_relayed_and_one_of_513_is_refused_without_a_client() {
+        let _serial = serial();
+        let probe = Probe::new();
+        let mut stream =
+            ClientNgStream::with_runner(PORT, Duration::from_secs(1), probe.client(echo))
+                .expect("stream");
+
+        let at_limit = build_ng_frame(0x0109, &vec![0xAB; MAX_PAYLOAD_LEN]);
+        stream.write_all(&at_limit).expect("512 bytes pass");
+        assert_eq!(probe.seen.lock().expect("seen").len(), 1);
+        let reply = read_ng_response(&mut stream).expect("reply");
+        assert_eq!(reply.data.len(), MAX_PAYLOAD_LEN);
+
+        let over = build_ng_frame(0x0109, &vec![0xAB; MAX_PAYLOAD_LEN + 1]);
+        let err = stream.write_all(&over).expect_err("513 bytes are refused");
+        let text = err.to_string();
+        assert!(text.contains("513") && text.contains("512"), "{text}");
+        assert_eq!(
+            probe.seen.lock().expect("seen").len(),
+            1,
+            "no second client was started"
+        );
+    }
+
+    #[test]
+    fn an_oversized_payload_is_refused_before_the_session_is_used() {
+        let _serial = serial();
+        let session = fake_session(|_| Ok(String::new()));
+        set_session_sender(Some(session.clone()));
+        let probe = Probe::new();
+        let mut stream =
+            ClientNgStream::with_runner(PORT, Duration::from_secs(1), probe.client(echo))
+                .expect("stream");
+        let over = build_ng_frame(0x0109, &vec![0u8; MAX_PAYLOAD_LEN + 1]);
+        let result = stream.write_all(&over);
+        set_session_sender(None);
+        assert!(result.is_err());
+        assert!(session.sent.lock().expect("sent").is_empty());
+        assert!(probe.seen.lock().expect("seen").is_empty());
     }
 
     #[test]
