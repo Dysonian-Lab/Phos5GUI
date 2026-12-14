@@ -1,7 +1,8 @@
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::{Arc, LazyLock, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use regex::Regex;
 use serde::Serialize;
@@ -1918,17 +1919,105 @@ async fn probe_port(app: &AppHandle, port: &str) -> Result<String, AppError> {
     }))
 }
 
+/// How long a capabilities probe stays valid for one connection.
+///
+/// On connect the wizard (`check_firmware_version`) and the version mediation
+/// (`evaluate_version_match`) both ask for the capabilities. Without a cache the
+/// device answered the same CMD_PING and CMD_CAPABILITIES twice; over BLE every
+/// request is a separate connect, so that cost four connects instead of two.
+/// A new detection or a flash clears the entry earlier (`ProbeCacheGuard`).
+const PROBE_CACHE_TTL: Duration = Duration::from_secs(60);
+
+type ProbeSlot = Arc<tokio::sync::Mutex<Option<(Instant, ProbeResult)>>>;
+
+/// One slot per port string as the caller wrote it. Not `transport::lock_key`:
+/// that one maps every `ble:` name to one key, and two BLE devices must not
+/// share an answer.
+static PROBE_SLOTS: LazyLock<Mutex<HashMap<String, ProbeSlot>>> =
+    LazyLock::new(Default::default);
+
+fn probe_slot(port: &str) -> ProbeSlot {
+    PROBE_SLOTS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .entry(port.to_string())
+        .or_default()
+        .clone()
+}
+
+/// Forget the cached probe of `port`. A probe that is running at that moment
+/// finishes into the old slot, which nobody asks any more.
+pub fn invalidate_probe_cache(port: &str) {
+    PROBE_SLOTS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(port);
+}
+
+/// Clears the cached probe of a port when it is created and again when it is
+/// dropped, so a flash never leaves the answer of the old firmware behind.
+pub struct ProbeCacheGuard(String);
+
+impl ProbeCacheGuard {
+    pub fn new(port: &str) -> Self {
+        invalidate_probe_cache(port);
+        Self(port.to_string())
+    }
+}
+
+impl Drop for ProbeCacheGuard {
+    fn drop(&mut self) {
+        invalidate_probe_cache(&self.0);
+    }
+}
+
+/// Run `run` unless a probe of `port` younger than `ttl` exists. Callers that
+/// arrive while a probe runs wait for it and take its answer, so the device is
+/// asked once. Errors are not kept: the next caller probes again.
+async fn probe_once_per_connection<F, Fut>(
+    port: &str,
+    ttl: Duration,
+    run: F,
+) -> Result<ProbeResult, AppError>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<ProbeResult, AppError>>,
+{
+    let slot = probe_slot(port);
+    let mut cached = slot.lock().await;
+    if let Some((at, result)) = cached.as_ref() {
+        if at.elapsed() < ttl {
+            return Ok(result.clone());
+        }
+    }
+    let result = run().await?;
+    *cached = Some((Instant::now(), result.clone()));
+    Ok(result)
+}
+
 /// Probe device capabilities using Layer 1 (direct serial) with Layer 2 (stderr scraping) fallback.
 ///
 /// This is the primary capability detection function that should be called before
 /// spawning any `proxmark3.exe` process. It returns detailed capability information
 /// including the device's CAPABILITIES_VERSION, which enables version mediation.
+/// The answer is kept for one connection (`PROBE_CACHE_TTL`), see there.
 ///
 /// Layer 1: Direct serial probe via NG frames (CMD_PING + CMD_CAPABILITIES)
 /// Layer 2: Fallback to stderr scraping from failed `proxmark3.exe` connection attempt
 ///
 /// Returns a ProbeResult with the detection method used.
 pub async fn probe_device_with_fallback(
+    app: &AppHandle,
+    port: &str,
+    baudrate: u32,
+) -> Result<ProbeResult, AppError> {
+    probe_once_per_connection(port, PROBE_CACHE_TTL, || {
+        probe_device_uncached(app, port, baudrate)
+    })
+    .await
+}
+
+async fn probe_device_uncached(
     app: &AppHandle,
     port: &str,
     baudrate: u32,
@@ -3184,4 +3273,112 @@ pub fn get_dumps_dir() -> std::path::PathBuf {
     }
     let _ = created;
     std::fs::canonicalize(&dumps_dir).unwrap_or(dumps_dir)
+}
+
+#[cfg(test)]
+mod probe_cache_tests {
+    use super::{
+        invalidate_probe_cache, probe_once_per_connection, ProbeCacheGuard, PROBE_CACHE_TTL,
+    };
+    use crate::error::AppError;
+    use crate::probe::ng_protocol::{ProbeMethod, ProbeResult};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    fn probe_result() -> ProbeResult {
+        ProbeResult {
+            capabilities_version: 13,
+            capabilities: None,
+            max_cmd_data_size: 512,
+            is_pm5: true,
+            method: ProbeMethod::DirectSerial,
+        }
+    }
+
+    /// Counts how often the device is really asked.
+    async fn counted(port: &str, ttl: Duration, runs: &AtomicUsize) -> Result<ProbeResult, AppError> {
+        probe_once_per_connection(port, ttl, || async {
+            runs.fetch_add(1, Ordering::SeqCst);
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            Ok(probe_result())
+        })
+        .await
+    }
+
+    #[tokio::test]
+    async fn two_callers_at_once_ask_the_device_once() {
+        let port = "probe-cache-test-concurrent";
+        let runs = AtomicUsize::new(0);
+        let (a, b) = tokio::join!(
+            counted(port, PROBE_CACHE_TTL, &runs),
+            counted(port, PROBE_CACHE_TTL, &runs)
+        );
+        assert_eq!(a.unwrap().capabilities_version, 13);
+        assert_eq!(b.unwrap().capabilities_version, 13);
+        assert_eq!(runs.load(Ordering::SeqCst), 1);
+        invalidate_probe_cache(port);
+    }
+
+    #[tokio::test]
+    async fn a_later_caller_takes_the_kept_answer() {
+        let port = "probe-cache-test-later";
+        let runs = AtomicUsize::new(0);
+        counted(port, PROBE_CACHE_TTL, &runs).await.unwrap();
+        counted(port, PROBE_CACHE_TTL, &runs).await.unwrap();
+        assert_eq!(runs.load(Ordering::SeqCst), 1);
+        invalidate_probe_cache(port);
+    }
+
+    #[tokio::test]
+    async fn an_expired_answer_is_asked_for_again() {
+        let port = "probe-cache-test-expired";
+        let runs = AtomicUsize::new(0);
+        counted(port, Duration::ZERO, &runs).await.unwrap();
+        counted(port, Duration::ZERO, &runs).await.unwrap();
+        assert_eq!(runs.load(Ordering::SeqCst), 2);
+        invalidate_probe_cache(port);
+    }
+
+    #[tokio::test]
+    async fn invalidating_and_the_guard_force_a_new_probe() {
+        let port = "probe-cache-test-invalidate";
+        let runs = AtomicUsize::new(0);
+        counted(port, PROBE_CACHE_TTL, &runs).await.unwrap();
+        invalidate_probe_cache(port);
+        counted(port, PROBE_CACHE_TTL, &runs).await.unwrap();
+        assert_eq!(runs.load(Ordering::SeqCst), 2);
+        {
+            let _guard = ProbeCacheGuard::new(port);
+            counted(port, PROBE_CACHE_TTL, &runs).await.unwrap();
+        }
+        // The guard cleared the answer taken inside it when it was dropped.
+        counted(port, PROBE_CACHE_TTL, &runs).await.unwrap();
+        assert_eq!(runs.load(Ordering::SeqCst), 4);
+        invalidate_probe_cache(port);
+    }
+
+    #[tokio::test]
+    async fn a_failed_probe_is_not_kept() {
+        let port = "probe-cache-test-error";
+        let runs = AtomicUsize::new(0);
+        let failed = probe_once_per_connection(port, PROBE_CACHE_TTL, || async {
+            runs.fetch_add(1, Ordering::SeqCst);
+            Err(AppError::CommandFailed("no answer".into()))
+        })
+        .await;
+        assert!(failed.is_err());
+        counted(port, PROBE_CACHE_TTL, &runs).await.unwrap();
+        assert_eq!(runs.load(Ordering::SeqCst), 2);
+        invalidate_probe_cache(port);
+    }
+
+    #[tokio::test]
+    async fn ports_do_not_share_an_answer() {
+        let runs = AtomicUsize::new(0);
+        counted("probe-cache-test-port-a", PROBE_CACHE_TTL, &runs).await.unwrap();
+        counted("probe-cache-test-port-b", PROBE_CACHE_TTL, &runs).await.unwrap();
+        assert_eq!(runs.load(Ordering::SeqCst), 2);
+        invalidate_probe_cache("probe-cache-test-port-a");
+        invalidate_probe_cache("probe-cache-test-port-b");
+    }
 }
