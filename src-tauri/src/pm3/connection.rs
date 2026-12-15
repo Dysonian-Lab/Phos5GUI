@@ -160,9 +160,10 @@ fn pm3_scope_names() -> Vec<&'static str> {
 
 /// Validates that a port string matches expected serial port patterns.
 /// Accepts COM1-COM256+ (Windows), /dev/ttyACM0-99, /dev/ttyUSB0-99 (Linux),
-/// and /dev/tty.usbmodem* (macOS).
+/// and /dev/tty.usbmodem* or /dev/cu.usbmodem* (macOS; port enumeration
+/// returns both, and detection may pick either).
 static PORT_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(COM[1-9]\d*|/dev/tty(ACM|USB)\d{1,2}|/dev/tty\.usbmodem\w+)$")
+    Regex::new(r"^(COM[1-9]\d*|/dev/tty(ACM|USB)\d{1,2}|/dev/(tty|cu)\.usbmodem\w+)$")
         .expect("bad port regex")
 });
 
@@ -338,7 +339,7 @@ async fn execute_pm3(
             .shell()
             .command(scope_name)
             .args(["-p", port, "-f", "-c", cmd])
-            .current_dir({ let base_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.to_path_buf())).unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))); let dumps_dir = base_dir.join("dumps"); let _ = std::fs::create_dir_all(&dumps_dir); std::fs::canonicalize(&dumps_dir).unwrap_or(dumps_dir) })
+            .current_dir(get_dumps_dir())
             .output();
 
         // Note: When the timeout fires and the future is dropped, Tauri's shell plugin
@@ -1936,7 +1937,7 @@ async fn run_binary_direct(
 
     #[cfg(not(target_os = "windows"))]
     {
-        let mut command = tokio::process::Command::new(binary_path);
+        let mut command = tokio::process::Command::new(&binary_path);
         command.args(&["-p", port, "-f", "-c", cmd]);
         // See the Windows branch above: without this a timed-out PM3 child is
         // orphaned and keeps holding the serial port.
@@ -2592,11 +2593,32 @@ dump             Dump MIFARE Classic tag to binary file\n";
 }
 
 pub fn get_dumps_dir() -> std::path::PathBuf {
+    // macOS/Linux installs where the executable's directory is read-only
+    // (/usr/bin, Nix store) name a writable dumps directory here.
+    #[cfg(unix)]
+    if let Some(dir) = std::env::var_os("PHOSPHOR_DUMPS_DIR") {
+        let dumps_dir = std::path::PathBuf::from(dir);
+        let _ = std::fs::create_dir_all(&dumps_dir);
+        return dumps_dir;
+    }
     let base_dir = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|p| p.to_path_buf()))
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from(".")));
     let dumps_dir = base_dir.join("dumps");
-    let _ = std::fs::create_dir_all(&dumps_dir);
+    let created = std::fs::create_dir_all(&dumps_dir).is_ok();
+    // macOS/Linux, read-only install started without PHOSPHOR_DUMPS_DIR (a
+    // macOS .app from Finder): the spawn's working directory must exist.
+    // Windows keeps `<exe dir>/dumps` as before.
+    #[cfg(unix)]
+    if !created {
+        let fallback = crate::logging::state_dir()
+            .unwrap_or_else(std::env::temp_dir)
+            .join("phos5gui")
+            .join("dumps");
+        let _ = std::fs::create_dir_all(&fallback);
+        return fallback;
+    }
+    let _ = created;
     std::fs::canonicalize(&dumps_dir).unwrap_or(dumps_dir)
 }
