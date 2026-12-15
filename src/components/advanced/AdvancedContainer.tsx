@@ -21,8 +21,16 @@ import { FirmwareStep } from './FirmwareStep';
 import { AntennaStep } from './AntennaStep';
 import React from 'react';
 import { useAdvanced } from '../../hooks/useAdvanced';
+import type { TabId } from '../layout/Sidebar';
+import type { UiFeatureSet } from '../../utils/featureGating';
 
-export function AdvancedContainer() {
+interface AdvancedContainerProps {
+  isPm5?: boolean;
+  featureSet?: UiFeatureSet;
+  onSelectTab?: (tab: TabId) => void;
+}
+
+export function AdvancedContainer({ isPm5 = false, featureSet, onSelectTab }: AdvancedContainerProps) {
   const advanced = useAdvanced();
 
   const [active, setActive] = React.useState<'iso14b'|'iso15'|'felica'|'iclass'|'ics'|'legic'|'mfview'|'calypso'|'desfire'|'thinfilm'|'mad'|'nfc'|'mfu'|'emrtd'|'smartcard'|'antifuzz'|'t55xx'|'trace'|'script'|'firmware'|'antenna'>('iso14b');
@@ -52,6 +60,13 @@ export function AdvancedContainer() {
         <button onClick={() => setActive('script')}>Lua Scripts</button>
         <button onClick={() => setActive('firmware')}>Firmware</button>
         <button onClick={() => setActive('antenna')}>Antenna &amp; Tuning</button>
+        {isPm5 && featureSet?.canAccessBwm !== false && <button onClick={() => onSelectTab?.('bwm')}>BWM</button>}
+        {isPm5 && featureSet?.canAccessCep !== false && <button onClick={() => onSelectTab?.('cep')}>CEP</button>}
+        {isPm5 && featureSet?.canAccessFpga !== false && <button onClick={() => onSelectTab?.('fpga')}>FPGA</button>}
+        {isPm5 && featureSet?.canAccessFpga !== false && <button onClick={() => onSelectTab?.('rgb')}>RGB LED</button>}
+        {isPm5 && featureSet?.canAccessFpga !== false && <button onClick={() => onSelectTab?.('power')}>POWER</button>}
+        {isPm5 && featureSet?.canAccessFpga !== false && <button onClick={() => onSelectTab?.('factory')}>FACTORY</button>}
+        {isPm5 && featureSet?.canAccessFpga !== false && <button onClick={() => onSelectTab?.('antenna')}>ANTENNA</button>}
       </div>
 
       {active === 'iso14b' && <Iso14bStep advanced={advanced} />}

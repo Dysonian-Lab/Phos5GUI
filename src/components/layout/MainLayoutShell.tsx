@@ -135,7 +135,7 @@ export function MainLayoutShell() {
           </div>
         );
       case 'advanced':
-        return <AdvancedContainer />;
+        return <AdvancedContainer isPm5={isPm5} featureSet={featureSet} onSelectTab={setActiveTab} />;
       case 'bwm':
         return isPm5 ? (
           <div style={{ padding: '24px', position: 'relative', zIndex: 5 }}>
@@ -220,8 +220,6 @@ export function MainLayoutShell() {
           deviceName={wizard.context.model || '---'}
           devicePort={wizard.context.port || '---'}
           firmware={wizard.context.firmware || '---'}
-          isPm5={isPm5}
-          featureSet={featureSet}
         />
       </div>
 

@@ -1,6 +1,5 @@
 import { useState, useEffect } from 'react';
 import { useSfx } from '../../hooks/useSfx';
-import type { UiFeatureSet } from '../../utils/featureGating';
 
 export type TabId =
   | 'scan'
@@ -25,22 +24,7 @@ interface SidebarProps {
   deviceName?: string;
   devicePort?: string;
   firmware?: string;
-  /** Whether the connected device is a PM5 (PM5 tabs are hidden otherwise). */
-  isPm5?: boolean;
-  /** Feature gating flags for PM5 panels. */
-  featureSet?: UiFeatureSet;
 }
-
-const PM5_TABS: { id: TabId; label: string; requiredFlag?: keyof UiFeatureSet }[] = [
-  { id: 'bwm', label: 'BWM', requiredFlag: 'canAccessBwm' },
-  { id: 'cep', label: 'CEP', requiredFlag: 'canAccessCep' },
-  { id: 'fpga', label: 'FPGA', requiredFlag: 'canAccessFpga' },
-  { id: 'rgb', label: 'RGB LED', requiredFlag: 'canAccessFpga' },
-  { id: 'power', label: 'POWER', requiredFlag: 'canAccessFpga' },
-  { id: 'factory', label: 'FACTORY', requiredFlag: 'canAccessFpga' },
-  { id: 'antenna', label: 'ANTENNA', requiredFlag: 'canAccessFpga' },
-  { id: 'ics', label: 'ICS DECODER', requiredFlag: 'canAccessFpga' },
-];
 
 const CORE_TABS: { id: TabId; label: string }[] = [
   { id: 'scan', label: 'SCAN' },
@@ -73,8 +57,6 @@ export function Sidebar({
   deviceName,
   devicePort,
   firmware,
-  isPm5 = false,
-  featureSet,
 }: SidebarProps) {
   const [hoveredTab, setHoveredTab] = useState<TabId | null>(null);
   const sfx = useSfx();
@@ -82,14 +64,7 @@ export function Sidebar({
   const tabs = buildAvailableTabs();
 
   function buildAvailableTabs(): { id: TabId; label: string }[] {
-    const available: { id: TabId; label: string }[] = [...CORE_TABS];
-    if (isPm5) {
-      for (const tab of PM5_TABS) {
-        if (tab.requiredFlag && featureSet?.[tab.requiredFlag] === false) continue;
-        available.push(tab);
-      }
-    }
-    return available;
+    return [...CORE_TABS];
   }
 
   return (
